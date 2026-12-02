@@ -1,9 +1,22 @@
+import com.vanniktech.maven.publish.SonatypeHost
+
 plugins {
     kotlin("multiplatform")
     id("com.android.library")
     id("org.jetbrains.compose")
     kotlin("plugin.compose")
+    id("com.vanniktech.maven.publish")
 }
+
+val mavenVersion: String = findProperty("mavenVersion") as? String
+    ?: findProperty("MAVEN_VERSION") as? String
+    ?: "1.0.0-2.31.0"
+val groupId: String = findProperty("groupId") as? String
+    ?: findProperty("GROUP_ID") as? String
+    ?: "io.github.sofarnobug"
+
+group = groupId
+version = mavenVersion
 
 kotlin {
     androidTarget {
@@ -12,6 +25,7 @@ kotlin {
                 jvmTarget = "1.8"
             }
         }
+        publishLibraryVariants("release")
     }
 
     js(IR) {
@@ -67,5 +81,35 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
+    }
+}
+
+mavenPublishing {
+    coordinates(groupId, "holm-core", project.version.toString())
+    publishToMavenCentral(SonatypeHost.CENTRAL_PORTAL, automaticRelease = true)
+    if (findProperty("skipSign") != "true" && System.getenv("SKIP_SIGN") != "1") {
+        signAllPublications()
+    }
+    pom {
+        name.set("holm-core")
+        description.set("Holm island API + lifecycle + Provider slot (no pixel backends)")
+        url.set("https://github.com/SoFarNoBug/KuiklyHolm")
+        licenses {
+            license {
+                name.set("MIT")
+                url.set("https://opensource.org/licenses/MIT")
+            }
+        }
+        developers {
+            developer {
+                id.set("sofarnobug")
+                name.set("SoFarNoBug")
+            }
+        }
+        scm {
+            url.set("https://github.com/SoFarNoBug/KuiklyHolm")
+            connection.set("scm:git:git://github.com/SoFarNoBug/KuiklyHolm.git")
+            developerConnection.set("scm:git:ssh://git@github.com/SoFarNoBug/KuiklyHolm.git")
+        }
     }
 }

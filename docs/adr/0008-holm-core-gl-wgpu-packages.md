@@ -1,8 +1,8 @@
 # ADR 0008: 目标拆包 · holm-core / holm-renderer-gl / holm-renderer-wgpu + Provider
 
-- Status: Accepted（**Android+H5+iOS+Ohos 已对齐** Provider + renderer 目标 + kmp-wgpu Present；Maven 独立坐标 / 拆仓另单）
+- Status: Accepted（**Android+H5+iOS+Ohos 已对齐**；**Maven 独立坐标已落地**；**物理拆仓不做**——三包 + `holm-gltf` + umbrella 同仓）
 - Date: 2026-11-14
-- Updated: 2026-11-16（包名：`holm-renderer-*`；Android+H5 物理拆；iOS / Ohos 架构对齐）
+- Updated: 2026-11-20（Maven：`holm-core` / `holm-renderer-*` / `holm-gltf` + umbrella；明确不拆仓）
 
 ## Context
 
@@ -21,16 +21,16 @@
 4. **选用**：启动时注册默认 Provider；**岛上可覆盖**（保留 DualTrack 式 `executor=renderer-gl|runtime`）。不再「只引一个后端 jar 就自动默选」。
 5. **岛契约（v1）**：业务用布局决定岛的位置与大小；一段上色代码把该矩形每帧画满（全屏四边形片元语义）。第一期不承诺官方多 Pass 图 / Compute 产品入口。
 6. **样本**：产品叙事**废弃五席**；Demo **主推隧道**；五席源码已于 2026-11-14 从仓库移除。
-7. **物理拆节奏**：
-   - **Android + H5**：三模块 + umbrella 已落地。
-   - **iOS（本波）**：`kmp-wgpu` / `kmp-wgpu-surface` / `holm-renderer-*` 加 ios 目标；Runtime Present 经 `HolmFullscreenPass` + `HolmWgpuIosBridge`；壳 **不再直调** C Session；泵仍 ObjC（ADR 0009）。
-   - **Ohos（本波）**：`settings.ohos` 纳入三包 + `kmp-wgpu*`；Runtime Present 经 `HolmFullscreenPass` + `HolmWgpuOhosBridge`（Demo `@CName` / `libholm_xc` dlsym）；壳 **不再直调** C Session；泵仍 XComponent OnFrame（ADR 0010）；Lite EGL 仍在 `libholm_xc`（ADR 0011）。Maven 独立坐标 / 拆仓另单（O7）。
+7. **仓内模块 + Maven 坐标（同仓，不物理拆仓）**：
+   - **Android + H5 + iOS + Ohos**：三模块 + umbrella 已落地（Present 对齐）。
+   - **Maven Central**（`io.github.sofarnobug`，版本与 umbrella 对齐，如 `1.0.0-2.31.0`）：`holm-core` / `holm-renderer-gl` / `holm-renderer-wgpu` / `holm-gltf`（可选）/ `KuiklyHolmCore`；脚本 `./publish-maven.sh`（`local` | Central）。Ohos KMP 发布变体仍另议。
+   - **物理拆仓：不做**。三包与 Demo/App 壳同住 `KuiklyHolm`；与 `kmp-wgpu` / `kmp-draco`（原语独立仓）不同。宿主控包体靠 **独立坐标拆依赖**，不靠剪仓。
 
 ## Consequences
 
 - `docs/product/00`、CONTEXT、glossary 使用上述包名与 Provider 规则。  
 - 旧文出现的 `holm-gl` / `holm-wgpu` 均视为 **`holm-renderer-gl` / `holm-renderer-wgpu`**。  
-- 拆包执行单对照本文验收。
+- 拆包执行单对照本文验收；「Maven/拆仓另单」已关闭（Maven 落地；拆仓拒绝）。
 
 ## Relates
 

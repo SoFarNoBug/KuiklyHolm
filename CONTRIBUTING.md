@@ -17,7 +17,7 @@
 
 ```text
 kuikly-holm/
-├── holm-core / holm-renderer-gl / holm-renderer-wgpu
+├── holm-core / holm-renderer-* / holm-gltf  # 独立 Maven 坐标（同仓，不拆仓）
 ├── KuiklyHolmCore/   # umbrella 发布库
 ├── holmDemo/         # Demo 共享页
 ├── androidApp / iosApp / h5App / ohosApp
@@ -92,15 +92,24 @@ node static_server/serve/index.js
 - [docs/reviews/](docs/reviews/README.md)
 - 真机勾选：`docs/reviews/device-check-list/`
 
-## 发布到 Maven Central（别人可直接依赖）
+## 发布到 Maven Central / mavenLocal
 
-模块：`:KuiklyHolmCore` → `io.github.sofarnobug:KuiklyHolmCore:1.0.0-2.31.0`。
+**同仓**发独立坐标（**不**物理拆仓）。版本默认 `1.0.0-2.31.0`（`MAVEN_VERSION` 可覆盖）：
+
+| 模块 | 坐标 |
+|---|---|
+| `:holm-core` | `io.github.sofarnobug:holm-core` |
+| `:holm-renderer-gl` | `io.github.sofarnobug:holm-renderer-gl` |
+| `:holm-renderer-wgpu` | `io.github.sofarnobug:holm-renderer-wgpu` |
+| `:holm-gltf` | `io.github.sofarnobug:holm-gltf`（可选） |
+| `:KuiklyHolmCore` | `io.github.sofarnobug:KuiklyHolmCore`（umbrella） |
 
 ```bash
-CENTRAL_USERNAME=… CENTRAL_PASSWORD=… GPG_KEY_PASSWORD=… ./publish-maven.sh
+./publish-maven.sh local                                          # mavenLocal 狗粮（免签）
+CENTRAL_USERNAME=… CENTRAL_PASSWORD=… GPG_KEY_PASSWORD=… ./publish-maven.sh   # Central
 ```
 
-消费方只需 `mavenCentral()` + README 里的 `implementation(...)`。凭证均走环境变量，**不要**写入仓库。
+发布面：主 settings（Android AAR + iOS/JS）；鸿蒙 KMP 变体另议。消费方 `mavenCentral()`（或 `mavenLocal()`）+ `implementation(...)`。凭证均走环境变量，**不要**写入仓库。
 
 ## 编码规范（AI / 人工）
 

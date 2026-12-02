@@ -51,7 +51,7 @@ Host / Kuikly 壳 + HolmSurface
 | 项 | 状态 |
 | --- | --- |
 | 身份 | **通用渲染底座**（ADR 0007） |
-| 目标拆包 | ADR 0008：Android+H5 已物理拆（`holm-core` / `holm-renderer-*`）；iOS/Ohos 另单 |
+| 目标拆包 | ADR 0008：四端 Present 已对齐；Maven 独立坐标已发；**物理拆仓不做**（同仓） |
 | Demo | 主推隧道；五席废弃叙事 |
 
 ## 修订

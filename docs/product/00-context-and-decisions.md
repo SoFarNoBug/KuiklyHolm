@@ -116,7 +116,7 @@ Stage 0 曾在 2026-11-12 选 **Lite(A)**（ADR 0002），目标是「特效尖�
 | D10 | 命名 Holm / HolmSurface / KRHolmSurface / holm_* | 锁定 |
 | D11 | 目标默认后端叙事对齐 ADR 0008（Provider 必设；显式选 renderer-gl / renderer-wgpu；umbrella 可自动注册为例外） | **修订锁定** |
 | D12 | **身份：通用渲染底座**（ADR 0007）；不绑定单一业务 | **修订锁定** |
-| D13 | **目标拆包** holm-core / holm-renderer-gl / holm-renderer-wgpu + Provider（ADR 0008）；Android+H5+iOS+Ohos Present 已对齐；Maven/拆仓另单 | **锁定** |
+| D13 | **目标拆包** holm-core / holm-renderer-gl / holm-renderer-wgpu + Provider（ADR 0008）；四端 Present 已对齐；**Maven 独立坐标已发**（含可选 `holm-gltf`）；**物理拆仓不做**（同仓） | **锁定** |
 | D14 | **kmp-wgpu** 原语层在 Holm 之下（ADR 0013 + **0014**）：Kotlin 脸、Present 可选；native 目录/crate/产物/C ABI 为 `kmp-wgpu-native` / `kmp_wgpu_native` / `kmp_wgpu_*`（旧名 holm-runtime 已废）；v1 Present 四端；v1.1 Compute+回读四端 | **锁定** |
 
 ## 6. 成功标准

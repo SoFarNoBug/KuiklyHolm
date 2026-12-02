@@ -21,10 +21,11 @@ dependencies {
     // Umbrella：兼容只引一个模块（内部仍须显式 Provider）
     implementation("io.github.sofarnobug:KuiklyHolmCore:1.0.0-2.31.0")
 
-    // 或按需拆包（目标形态）：
-    // implementation("io.github.sofarnobug:holm-core:…")
-    // implementation("io.github.sofarnobug:holm-renderer-gl:…")
-    // implementation("io.github.sofarnobug:holm-renderer-wgpu:…")
+    // 或按需拆包（控体积；版本与 umbrella 对齐）：
+    // implementation("io.github.sofarnobug:holm-core:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-renderer-gl:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-renderer-wgpu:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-gltf:1.0.0-2.31.0") // 可选 Model
 }
 ```
 
@@ -33,7 +34,7 @@ dependencies {
 | 统一岛 API | `holm-core`（或 umbrella `KuiklyHolmCore`） |
 | 轻量 GL 出画 | + `holm-renderer-gl` + 注册 `GlBackendProvider` |
 | wgpu / WGSL 热换 | + `holm-renderer-wgpu` + `WgpuBackendProvider` + **kmp-wgpu native** |
-| Android 最小 glTF 模型 | + `:holm-gltf`（**可选**；不进 umbrella 必选；`KHR_draco` 经 `kmp-draco`，ADR 0017）+ `HolmModelContent` |
+| 最小 glTF 模型 | + `holm-gltf`（**可选**；不进 umbrella 必选；`KHR_draco` 经 `kmp-draco`，ADR 0017）+ `HolmModelContent` |
 | 只要无窗口算力 | **不要扩 Holm** → 直接用 [kmp-wgpu](https://github.com/SoFarNoBug/kmp-wgpu) |
 
 ### 怎么选：`holm-renderer-gl` vs `holm-renderer-wgpu`
@@ -59,8 +60,8 @@ dependencies {
 拆包示例（只 GL、控体积）：
 
 ```kotlin
-implementation("io.github.sofarnobug:holm-core:…")
-implementation("io.github.sofarnobug:holm-renderer-gl:…")
+implementation("io.github.sofarnobug:holm-core:1.0.0-2.31.0")
+implementation("io.github.sofarnobug:holm-renderer-gl:1.0.0-2.31.0")
 // 不要引 holm-renderer-wgpu，也不要打进 kmp-wgpu native
 HolmProviders.register(GlBackendProvider)
 HolmProviders.setDefault(GlBackendProvider.ID)
