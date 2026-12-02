@@ -9,7 +9,7 @@
 - 根工程：`KuiklyHolmUI`；三包 `:holm-core` / `:holm-renderer-gl` / `:holm-renderer-wgpu`；umbrella `:KuiklyHolmCore`；Demo `:holmDemo`
 - 命名：`HolmSurface` / `KRHolmSurface` / `holm_*`；原语层 `kmp-wgpu` / `kmp-wgpu-surface`（FullscreenPass）
 - 形态：Android+H5+iOS+Ohos 三包 Present 已对齐；`kmp-wgpu-native`；`:kmp-wgpu` / `:kmp-wgpu-surface`
-- 节奏：岛契约稳 → ADR 0013 v1/v1.1（已）→ 三包四端 Present（已）→ **仓内清边界 → 剪独立仓发版**（ADR 0015）；Demo **主推隧道**；五席/liquid/scene 已废
+- 节奏：岛契约稳 → ADR 0013 v1/v1.1（已）→ 三包四端 Present（已）→ **仓内清边界 → 剪独立仓发版**（ADR 0015）→ Model 四端（0018–0020）+ **贴图/MR（0021 已验收）**；Demo **主推隧道** + `holm_model`；五席/liquid/scene 已废
 
 ## 接手阅读顺序
 

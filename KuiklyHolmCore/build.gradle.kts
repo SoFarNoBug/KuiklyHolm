@@ -34,7 +34,7 @@ kotlin {
         binaries.executable()
     }
 
-    iosX64()
+    // 与 holm-gltf / kmp-draco 对齐：无 iosX64
     iosArm64()
     iosSimulatorArm64()
 
@@ -45,7 +45,20 @@ kotlin {
             }
         }
 
+        // Model Present 共用 MeshUpload + holm-gltf（ADR 0020：jsMain 亦接入）
+        val modelPresentMain by creating {
+            dependsOn(commonMain)
+            dependencies {
+                implementation(project(":holm-gltf"))
+            }
+        }
+        // Android + iOS
+        val mobileMain by creating {
+            dependsOn(modelPresentMain)
+        }
+
         val androidMain by getting {
+            dependsOn(mobileMain)
             dependencies {
                 compileOnly("com.tencent.kuikly-open:core-render-android:${Version.getKuiklyVersion()}")
                 api(project(":holm-renderer-gl"))
@@ -53,22 +66,21 @@ kotlin {
             }
         }
         val jsMain by getting {
+            dependsOn(modelPresentMain)
             dependencies {
                 implementation("com.tencent.kuikly-open.core-render-web:base:${Version.getKuiklyVersion()}")
                 api(project(":holm-renderer-gl"))
                 api(project(":holm-renderer-wgpu"))
             }
         }
-        val iosX64Main by getting
         val iosArm64Main by getting
         val iosSimulatorArm64Main by getting
         val iosMain by creating {
-            dependsOn(commonMain)
+            dependsOn(mobileMain)
             dependencies {
                 api(project(":holm-renderer-gl"))
                 api(project(":holm-renderer-wgpu"))
             }
-            iosX64Main.dependsOn(this)
             iosArm64Main.dependsOn(this)
             iosSimulatorArm64Main.dependsOn(this)
         }
@@ -110,7 +122,9 @@ publishing {
 mavenPublishing {
     coordinates("io.github.sofarnobug", "KuiklyHolmCore", project.version.toString())
     publishToMavenCentral(SonatypeHost.CENTRAL_PORTAL, automaticRelease = true)
-    if (System.getenv("SKIP_SIGN") != "1") signAllPublications()
+    if (findProperty("skipSign") != "true" && System.getenv("SKIP_SIGN") != "1") {
+        signAllPublications()
+    }
 
     pom {
         name.set("KuiklyHolmCore")

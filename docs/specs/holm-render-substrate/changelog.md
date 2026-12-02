@@ -1,5 +1,14 @@
 # holm-render-substrate · changelog
 
+## 2026-11-20（三包 + holm-gltf Maven 独立坐标；不拆仓）
+
+- [ADD] `:holm-core` / `:holm-renderer-gl` / `:holm-renderer-wgpu` / `:holm-gltf` vanniktech maven-publish（坐标 `io.github.sofarnobug:*:1.0.0-2.31.0`）
+- [MODIFY] `publish-maven.sh`：一次 Gradle 发四库 + umbrella；`local` → mavenLocal（`-PskipSign=true`）
+- [MODIFY] ADR 0008 / product 00 D13 / CONTEXT / guide / CONTRIBUTING / product README：Maven 落地；**物理拆仓不做**
+- [MODIFY] `:holm-gltf` / `:KuiklyHolmCore` 去掉 `iosX64`（与 `kmp-draco` 无该 target 对齐；Intel 模拟器非本波）
+- 轻量治理：路径=按计划行事｜sediment=否｜gate=已解锁｜真机表=本单无真机验证
+- 验收：`./publish-maven.sh local` SUCCESS；`holm-renderer-gl` POM 仅依赖 `holm-core`（无 wgpu）
+
 ## 2026-11-18（`holm_api` L3 对齐 ADR 0007/0008/0013）
 
 - [MODIFY] `docs/skill-references/kuikly-android-coding/project/holm_api.md`：身份改为通用底座；补三包+Provider、算力边界；废「特效增强 / 效果优先 / 五席完成态」句；`doc_version` → `20261118_1`

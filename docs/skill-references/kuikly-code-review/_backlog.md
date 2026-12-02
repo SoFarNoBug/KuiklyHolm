@@ -8,6 +8,22 @@
 
 ## 候选
 
+- [ ] （r2）Model Present dirty 再 setBaseColor*：Android/H5 已落地｜2026-12-02｜自评：已达标（holm-model-texture-mr-r2）
+- [ ] （r2）GLES 四端贴图+MR：iOS/Ohos 本波已接线；真机未勾前不作观感通过｜2026-12-02｜自评：已达标·代码（holm-model-texture-mr-r2；device-verify 仍开）
+- [ ] iOS GLES 灌 baseColor 避免主线程对 KotlinByteArray 逐字节 getIndex；宜 bulk copy｜2026-12-02｜自评：未达标（holm-model-texture-mr-r2 P2）
+- [ ] Model Present 热路径禁止每帧重传整张 baseColor RGBA；须按 mesh/贴图世代 dirty 再 setBaseColor*｜2026-12-02｜自评：未达标（holm-model-texture-mr P2）→ 见上 r2 已达标行
+- [ ] ADR 宣称 GLES 四端同契约时，未接线贴图的端须 fail-loud 或文档收窄验收面，禁止素色冒充贴图成功｜2026-12-02｜自评：未达标（holm-model-texture-mr P1-plan-soft-drift）→ 见上 r2 代码已达标行
+- [ ] H5 双包（业务 nativevue2 ≠ 宿主 h5App）时 HolmContentRegistry 不可共享；Model 须 NVI bridge 载荷（对齐 Shader fragment 桥），否则静默无 Present｜2026-11-20｜自评：已达标（holm-h5-glb-r3 代码；仍须防 fromBytes/solid 漏桥）
+- [ ] H5 Model Present 禁止先挂 Lite Worker/Offscreen；与 Model WebGL 争用同一 canvas 即主路径失效｜2026-11-19｜自评：已达标（holm-h5-glb-r3 Chrome；原 r2 P0）
+- [ ] H5 Model wgpu 泵帧勿对默认 maxFps=60 用 rAF 累加器（易半帧）；应对齐 WebGL 每 rAF｜2026-11-20｜自评：已达标（holm-h5-glb-r3）
+- [ ] H5/Web 上 WebGL 与 WebGPU 不得复用同一 canvas 切换 Present；切轨须换元并重绑手势｜2026-11-19｜自评：已达标（代码 r1→r2；仍须配合 Offscreen 禁争用）
+- [ ] H5 Model Draco/wasm 须有 ready 门闸（对齐 `__kmpWgpu.ready`），禁止竞态 MODEL_LOAD｜2026-11-19｜自评：已达标（holm-h5-glb-r2；冒烟 ready=true）
+- [ ] Ohos GLES Model mesh 上传只消费 pending snapshot，禁止每帧 currentPacked/glBufferData 整模重灌｜2026-11-19｜自评：已达标（holm-ohos-glb-r3；Tokyo 帧预算）
+- [ ] Model attach/parse 失败须清 packed+ready（或等价），禁止 isReady 仍指旧 mesh 却已换 contentId｜2026-11-19｜自评：未达标（holm-ohos-glb P0-silent-fail）
+- [ ] Ohos Model parse 须异步（对齐 iOS），禁止持岛锁的 NAPI/帧路径同步 Draco｜2026-11-19｜自评：未达标（holm-ohos-glb P1-main-thread-io）
+- [ ] iOS Model Present 状态按岛实例分表，避免全局 `object` Bridge 多岛互踩｜2026-11-19｜自评：未达标（holm-ios-glb P1-concurrency）
+- [ ] 本地 xcframework 旁路（`kmp-*-native` symlink）须在 guide/README 写明，干净 clone 可复现链库｜2026-11-19｜自评：未达标（holm-ios-glb P2）
+- [ ] Content Registry 过 NVI：View 销毁/卸岛必须 unregister 当前 contentId，避免 map 泄漏｜2026-11-18｜自评：未达标（holm-content-gltf P2）
 - [ ] Gradle 物理拆后若 umbrella 自动 `register`+`setDefault`，ADR/产品文须写明「兼容例外」，否则与「禁止仅靠 classpath 静默默选」冲突｜2026-11-16｜自评：未达标（holm-three-package-split P1-doc-drift）
 - [ ] 跨 FFI 包装 `Result`/throw 时禁止再用 sticky `lastError*` 二次否决成功路径；`drain` 若不清 last，宿主不得把 last 当帧成败｜2026-11-16｜自评：未达标（kmp-wgpu-extract-v1 P0）
 - [ ] DualTrack 性能对比须标注 `renderScale` 与端基线（物理/点/CSS），避免跨端数字误读｜2026-11-16｜自评：未达标（renderscale device-verify）

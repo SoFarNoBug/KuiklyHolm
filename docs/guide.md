@@ -21,10 +21,11 @@ dependencies {
     // Umbrella：兼容只引一个模块（内部仍须显式 Provider）
     implementation("io.github.sofarnobug:KuiklyHolmCore:1.0.0-2.31.0")
 
-    // 或按需拆包（目标形态）：
-    // implementation("io.github.sofarnobug:holm-core:…")
-    // implementation("io.github.sofarnobug:holm-renderer-gl:…")
-    // implementation("io.github.sofarnobug:holm-renderer-wgpu:…")
+    // 或按需拆包（控体积；版本与 umbrella 对齐）：
+    // implementation("io.github.sofarnobug:holm-core:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-renderer-gl:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-renderer-wgpu:1.0.0-2.31.0")
+    // implementation("io.github.sofarnobug:holm-gltf:1.0.0-2.31.0") // 可选 Model
 }
 ```
 
@@ -33,6 +34,7 @@ dependencies {
 | 统一岛 API | `holm-core`（或 umbrella `KuiklyHolmCore`） |
 | 轻量 GL 出画 | + `holm-renderer-gl` + 注册 `GlBackendProvider` |
 | wgpu / WGSL 热换 | + `holm-renderer-wgpu` + `WgpuBackendProvider` + **kmp-wgpu native** |
+| 最小 glTF 模型 | + `holm-gltf`（**可选**；不进 umbrella 必选；`KHR_draco` 经 `kmp-draco`，ADR 0017）+ `HolmModelContent` |
 | 只要无窗口算力 | **不要扩 Holm** → 直接用 [kmp-wgpu](https://github.com/SoFarNoBug/kmp-wgpu) |
 
 ### 怎么选：`holm-renderer-gl` vs `holm-renderer-wgpu`
@@ -58,8 +60,8 @@ dependencies {
 拆包示例（只 GL、控体积）：
 
 ```kotlin
-implementation("io.github.sofarnobug:holm-core:…")
-implementation("io.github.sofarnobug:holm-renderer-gl:…")
+implementation("io.github.sofarnobug:holm-core:1.0.0-2.31.0")
+implementation("io.github.sofarnobug:holm-renderer-gl:1.0.0-2.31.0")
 // 不要引 holm-renderer-wgpu，也不要打进 kmp-wgpu native
 HolmProviders.register(GlBackendProvider)
 HolmProviders.setDefault(GlBackendProvider.ID)
@@ -78,7 +80,7 @@ HolmProviders.setDefault(GlBackendProvider.ID)
 | Android arm64 | `libkmp_wgpu_native.so` | **~4.05 MB**（4 243 504 B） |
 | 鸿蒙 arm64 | `libkmp_wgpu_native.so` | **~4.0 MB**（4 195 072 B） |
 | H5 | `kmp_wgpu_native_bg.wasm` | **~2.32 MB**（2 437 508 B） |
-| iOS | `KmpWgpuNative` xcframework | 本机未挂现成产物；预期同属 **数 MB 级**，以 Pod / xcframework 实秤为准 |
+| iOS | `KmpWgpuNative` xcframework | 本地联调见下「iOS xcframework 旁路」；发版以 Pod / 入库 xcframework 实秤为准（数 MB 级） |
 
 读数口径：
 
@@ -90,6 +92,22 @@ HolmProviders.setDefault(GlBackendProvider.ID)
 | 「GL vs wgpu 增量」 | GL：走系统图形库，Holm 侧无上表这种数 MB native；wgpu：至少一份上表产物 |
 
 建议宿主在发版流水线里对 **release APK/AAB / IPA / HAP** 做一次「只 GL」vs「GL+wgpu」差分，把结果记进自己的发布说明；上表可作为接入前的数量级预期。
+
+### iOS xcframework 旁路（本仓 Demo / 本地链）
+
+`iosApp.xcodeproj` 的 `FRAMEWORK_SEARCH_PATHS` 指向仓根旁路目录（相对 `iosApp/`）：
+
+- `../kmp-wgpu-native/dist/ios` → `KmpWgpuNative.xcframework`
+- `../kmp-draco-native/dist/ios` → `KmpDracoNative.xcframework`（Model / `KHR_draco`）
+
+干净 clone 后若目录不存在，在 **KuiklyHolm 仓根**执行：
+
+```bash
+ln -sfn ../kmp-wgpu/kmp-wgpu-native kmp-wgpu-native
+ln -sfn ../kmp-draco/kmp-draco-native kmp-draco-native
+```
+
+（路径按你本机 sibling 仓布局调整。）Model GLES 的 `onReady.backend` 为 `gles2-model`（与片元 Lite 的 `gles2-ios` 区分）。
 
 ## Provider（必做）
 
@@ -122,16 +140,17 @@ Kuikly 页面布局
     │  决定岛位置 / 大小
     ▼
 HolmSurface（Compose） / KRHolmSurface（原生 viewName）
-    │  Attr：executor / fragmentShader / maxFps / …
+    │  Attr：contentId / executor / playing / maxFps / renderScale
     │  Event：onReady / onError / onPerf / onShaderCompiled
     ▼
 holm-core ──Provider──► renderer-gl（GLSL Shadertoy 正文 + 库补壳）
                     └► renderer-wgpu（WGSL 片元 + kmp-wgpu Present）
+           （可选）holm-gltf → Android Model Present
 ```
 
 - **局部岛**：不替换 Kuikly 主 UI；一页少岛；列表默认不要挂实时重岛。
 - **显式选后端**：`executor = renderer-gl | renderer-wgpu`（见 `HolmExecutor`）。
-- **业务自带片元**：无官方特效目录；样本在 Demo（如霓虹隧道）。
+- **只挂 Content**：`HolmShaderContent` / `HolmModelContent`；**禁止**业务再传 `fragmentShader` Attr（ADR 0016）。
 
 ---
 
@@ -142,16 +161,12 @@ holm-core ──Provider──► renderer-gl（GLSL Shadertoy 正文 + 库补�
 ```kotlin
 @Composable
 fun HolmSurface(
-    scene: String,
+    content: HolmContent? = null,
     modifier: Modifier = Modifier,
     playing: Boolean = true,
-    warpAmount: Float = HolmSurfaceAttr.DEFAULT_WARP_AMOUNT,
-    scrollSpeed: Float = HolmSurfaceAttr.DEFAULT_SCROLL_SPEED,
     maxFps: Int = HolmSurfaceAttr.DEFAULT_MAX_FPS,       // 60
     renderScale: Float = HolmSurfaceAttr.DEFAULT_RENDER_SCALE, // 1f
     executor: String = HolmSurfaceAttr.DEFAULT_EXECUTOR, // renderer-gl
-    fragmentShader: String = "",
-    vertexShader: String = "",
     onReady: ((ReadyParams) -> Unit)? = null,
     onError: ((ErrorParams) -> Unit)? = null,
     onPerf: ((PerfParams) -> Unit)? = null,
@@ -159,21 +174,53 @@ fun HolmSurface(
 )
 ```
 
-Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`（同名字段经 Attr/Event 同步）。
+Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`。Compose 将 `content` 登记进 `HolmContentRegistry`，Attr 只传 `contentId`（+ 无 Registry 堆访问端的 NVI 桥字段）。
 
-### Attr
+### Content
+
+| 类型 | 含义 |
+|---|---|
+| `null` / 空 | 清屏，**不**报错 |
+| `HolmShaderContent(source, vertexSource?, warpAmount?, scrollSpeed?)` | 片元。GL=Shadertoy **正文**；wgpu=WGSL（含 `@fragment fn fs_main`） |
+| `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）+ **贴图/MR**（ADR 0021，四端已验收）；H5 gl=`webgl-model`，wgpu=ModelPass |
+
+`HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch；**pitch 符号四端与 Android 同号**）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。`setMetallic` / `setRoughness` 热覆盖 glb 因子（不重载）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
+
+**Model 贴图 / MR（ADR 0021）**
+
+- 整文件一份材质（`materials[0]`）：`baseColorFactor` + 可选 `baseColorTexture`（PNG/JPEG → RGBA）+ `metallicFactor` / `roughnessFactor`（缺省按 glTF：金属 1、粗糙 1）。
+- 解码在 `holm-gltf`：`GltfImageDecoders.setDefault(...)` 可替换默认解码器；**不**走 `HolmProviders`。
+- 显式 `solidColorRgba` → 整模单色，**不用贴图**。`albedoOverrideUri` **未实现**（勿依赖）。
+- `lights` 空：unlit = 贴图×factor（或 solid），**忽略** MR。有灯：最多 8 盏累加；BRDF 靠近 glTF metallic-roughness（四端同一伪代码）。
+- 有贴图引用但解码失败 / 非 PNG·JPEG / 无 UV → fail-loud（`MODEL_LOAD` / 解析异常），禁止静默素色冒充。
+- **色域**：GLES 对照为 `GL_RGBA`；wgpu ModelPass 用非 sRGB surface + `Rgba8Unorm` baseColor（对齐双轨观感；真线性 glTF 另单）。
+- **H5**：Worker 可回传 mesh + `textureBytes`；JPEG 主线程 `createImageBitmap`；Tokyo 等大 Draco+JPEG 资产已验收。
+
+**lit 伪代码（四端必须同构）**
+
+```
+base = texture(uv) * baseColorFactor   // 或 solidColor；无贴图则仅 factor
+if unlit: out = base; return
+N = normalize(normal)
+accum = 0
+for each light in lights[0..7]:
+  L = normalize(-light.dir)
+  NdotL = max(dot(N,L), 0)
+  diffuse = mix(base.rgb, 0, metallic) * NdotL
+  // specular: GGX + Fresnel 近似（F0 = mix(0.04, base.rgb, metallic)；roughness 控高光）
+  accum += (diffuse + specular) * light.color * light.intensity
+out = vec4(accum, base.a)
+```
+
+### Attr（岛级）
 
 | 参数 | 类型 | 默认 | 含义 |
 |---|---|---|---|
-| `scene` | `String` | （Compose 必填） | 场景 / 样本标签；历史席名可留作 Demo 标识，**不再**绑定官方内置特效实现 |
+| `contentId` | `String` | `""` | Registry id；空=无 Content |
 | `playing` | `Boolean` | `true` | `false` 停泵：不再提交 GPU；恢复后继续 |
 | `executor` | `String` | `renderer-gl` | `HolmExecutor.GL` / `HolmExecutor.WGPU`；其它值归一成 GL |
-| `fragmentShader` | `String` | `""` | **业务片元**。GL：Shadertoy **正文**（库补壳）；wgpu：WGSL 片元段（含 `@fragment fn fs_main`）。空串：GL 侧 error/清屏；wgpu → 清屏三角 |
-| `vertexShader` | `String` | `""` | 可选；空=内置全屏 vert（**仅 renderer-gl**）。renderer-wgpu **忽略**（固定全屏 VS） |
 | `maxFps` | `Int` | `60` | **期望**提交上限；`0`=不限制；`<0` 按 0。与 `onPerf.fps` **不是同一含义**（见下） |
 | `renderScale` | `Float` | `1` | GPU 缓冲相对**当前平台基线**的缩放；与 `maxFps` 正交。`≤0` / 非有限 → `1`；夹紧 `(0, 1]`（禁止超采样） |
-| `warpAmount` | `Float` | `0.04` | 预留 uniform（历史 warp 席）；无对应官方席时由业务片元自行决定是否使用 |
-| `scrollSpeed` | `Float` | `1` | 预留 uniform（历史 gradient 席）；同上 |
 
 **`renderScale` 基线（因端而异）**
 
@@ -216,6 +263,8 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 | code | 典型原因 |
 |---|---|
 | `BLOCKED` | 未 register / 未 setDefault；或 wgpu 缺 native / 不可用（**不**静默回 GL） |
+| `MODEL_UNSUPPORTED` | 历史码；H5 Model 真画见 ADR 0020（无 WebGPU 时 wgpu 轨用 `BLOCKED`） |
+| `MODEL_LOAD` | Android 读 assets / 解析 glTF 失败 |
 | `SHADER_WRAP` / `SHADER_COMPILE` / `SHADER_LINK` / `SHADER_CUSTOM` | 片元包壳或编译/装载失败 |
 | `TICK` | Present / 泵帧回合失败 |
 | 其它平台码 | 如 H5 `CREATE_SESSION` / `NO_WASM_URL`；以 `message` 为准 |
@@ -260,6 +309,7 @@ frameMs ≈ 1000 / fps
 ```kotlin
 import androidx.compose.runtime.Composable
 import com.jlj.kuiklybase.holm.HolmExecutor
+import com.jlj.kuiklybase.holm.HolmShaderContent
 import com.jlj.kuiklybase.holm.HolmSurface
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.ui.Modifier
@@ -267,10 +317,9 @@ import com.tencent.kuikly.compose.ui.Modifier
 @Composable
 fun HolmIsland(fs: String) {
     HolmSurface(
-        scene = "custom",
+        content = HolmShaderContent(source = fs),
         modifier = Modifier.fillMaxSize(),
         executor = HolmExecutor.WGPU, // 或 HolmExecutor.GL
-        fragmentShader = fs,
         playing = true,
         maxFps = 60,
         onReady = { r -> /* r.backend */ },
@@ -282,7 +331,7 @@ fun HolmIsland(fs: String) {
 ```
 
 - GL 路径喂 **GLSL Shadertoy 正文**；wgpu 路径喂 **WGSL**（两端样本见 Demo `NeonTunnelShaders` 等）。
-- 完整双轨：`holmDemo` → page `holm_dualtrack`。
+- 完整双轨：`holmDemo` → page `holm_dualtrack`；Model：`holm_model`（四端 Present ADR 0018/0019/0020 + 贴图/MR ADR 0021 已验收）。
 
 ## 能力矩阵
 
@@ -290,7 +339,8 @@ fun HolmIsland(fs: String) {
 |---|---|---|---|---|
 | renderer-gl | ✅ | ✅ | ✅ | ✅ |
 | renderer-wgpu | ✅ | ✅ | ✅ | ✅ |
-| 片元热换 | ✅ | ✅ | ✅ | ✅ |
+| ShaderContent 热换 | ✅ | ✅ | ✅ | ✅ |
+| ModelContent（glTF） | ✅ GLES + ModelPass；贴图/MR（0021） | ✅ GLES + Metal ModelPass；贴图/MR | ✅ GLES + ModelPass；贴图/MR | ✅ WebGL + wasm ModelPass；贴图/MR |
 | Provider 未设 | 失败 | 失败 | 失败 | 失败 |
 | `onPerf` 真实提交 | ✅ | ✅ | ✅ | ✅ |
 
@@ -303,7 +353,12 @@ wgpu 路径上各端**实际图形后端**（Vulkan / Metal / GLES / WebGPU…�
 | 只引 core、不 register | `BLOCKED` | 启动时 `HolmProviders.register` + `setDefault` |
 | wgpu 忘 native | `BLOCKED` / 链失败 | 按 [kmp-wgpu guide](https://github.com/SoFarNoBug/kmp-wgpu/blob/main/docs/guide.md) 补 `.so` / Pod / ohpm / wasm |
 | 用 `maxFps` 当实测 FPS | Android 设 30 仍觉得「统计错」 | 读 `onPerf.fps`；Android 限帧仅为提示 |
-| GL/WGSL 方言喂错轨 | 编译失败 / 红字 | 先写 `fragmentShader` 再切 `executor`；热切注意方言 |
+| GL/WGSL 方言喂错轨 | 编译失败 / 红字 | Content 源码与 `executor` 方言一致；热切注意方言 |
+| 业务仍传 `fragmentShader` Attr | 编译失败 / 无效 | 改用 `HolmShaderContent`（ADR 0016） |
+| H5 wgpu 无 WebGPU | `BLOCKED` | 诚实失败；勿用 WebGL 冒充（ADR 0020） |
+| 只用 Shader 却引 `:holm-gltf` | 包体变大 | Model 可选依赖；Shader 宿主可不引 |
+| H5 Tokyo 卡死 / wgpu ~1s/帧 | 主线程 JPEG 同步解码或每帧 `contentHashCode` | 用现网 Worker+`createImageBitmap`；texKey 身份哈希（ADR 0021） |
+| wgpu Model 比 GL 明显偏暗 | ModelPass 曾优先 sRGB + `UnormSrgb` | 对齐 GLES：非 sRGB surface + `Rgba8Unorm`；须重编 native/wasm |
 | 列表里挂多岛实时泵 | 掉帧 / 耗电 | 局部少岛；列表默认禁实时重岛 |
 | 无窗口 GPGPU 塞进 Holm | API 不对口 | 直接用 kmp-wgpu Headless |
 | 把系统玻璃当 Holm 完成 | 验收争议 | 非目标；勿冒充四端一致底座 |
@@ -315,8 +370,10 @@ wgpu 路径上各端**实际图形后端**（Vulkan / Metal / GLES / WebGPU…�
 | 根 [README.md](../README.md) | 路人 / 产品定位 / 最小示例 |
 | 本文件 | **接入手册 + API 全表** |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 维护：起 Demo / 发版 |
-| [`holmDemo/`](../holmDemo/) | 双轨与隧道样本 |
-| [`holm-core/`](../holm-core/) | 岛 API / Providers |
+| [`holmDemo/`](../holmDemo/) | 双轨隧道 + Model 样本 |
+| [`holm-core/`](../holm-core/) | 岛 API / Content / Providers |
+| [`holm-gltf/`](../holm-gltf/) | 可选 GLB 解析（CPU）；`KHR_draco` → `kmp-draco`；baseColor → `GltfImageDecoder` |
+| [`../kmp-draco`](../../kmp-draco/) | 独立仓 Draco 比特流解码（`io.github.sofarnobug:kmp-draco`；旁路仓在则默认 includeBuild；`kmp.draco.local=false` 走 Maven） |
 | [`holm-renderer-gl/`](../holm-renderer-gl/) | Lite GL |
 | [`holm-renderer-wgpu/`](../holm-renderer-wgpu/) | wgpu Present 薄适配 |
 | [`docs/product/`](./product/) | 产品决策 SoT |

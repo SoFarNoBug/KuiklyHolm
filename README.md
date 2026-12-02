@@ -2,24 +2,24 @@
 
 **Kuikly 页面里，嵌一块 GPU 画布。**
 
-让你可以在Kuikly页面中用着色器代码（shader）来画——动态背景、小可视化、全屏感特效等（就是使用gpu渲染shader）。Android / iOS / 鸿蒙 / 浏览器，同一套接法。
+让你可以在 Kuikly 页面里嵌一块 GPU 画布：写着色器画动态背景 / 可视化，或挂最小 glTF 模型（贴图 / 灯）。Android / iOS / 鸿蒙 / 浏览器，同一套接法。
 
 谁干什么：
 
 - **放哪、多大** → 页面布局
-- **画什么** → 你的 shader
+- **画什么** → 片元 shader，或最小 glTF 模型（可选 `holm-gltf`）
 - **怎么画到各端屏幕上** → Holm（轻量 OpenGL，或 [kmp-wgpu](https://github.com/SoFarNoBug/kmp-wgpu)）
 
-它**不是**整页游戏引擎，也**不是**内置「毛玻璃 / 粒子」特效包——画面内容要自己写（仓库 Demo 里有霓虹隧道等例子可抄）。一块页面里少挂几块就好，列表里一般不要挂一直在刷的重特效。
+它**不是**整页游戏引擎，也**不是**内置「毛玻璃 / 粒子」特效包——画面内容要自己写（仓库 Demo 里有霓虹隧道、`holm_model` 等例子可抄）。一块页面里少挂几块就好，列表里一般不要挂一直在刷的重特效。
 
 
 |         |                                                                                         |
 | ------- | --------------------------------------------------------------------------------------- |
 | Maven   | `io.github.sofarnobug:KuiklyHolmCore:1.0.0-2.31.0`                                      |
-| 模块      | `holm-core` · `holm-renderer-gl` · `holm-renderer-wgpu`（也可只引 umbrella `KuiklyHolmCore`） |
+| 模块      | `holm-core` · `holm-renderer-gl` · `holm-renderer-wgpu` · 可选 `holm-gltf`（也可只引 umbrella） |
 | 包名      | `com.jlj.kuiklybase.holm`                                                               |
 | 端       | Android / iOS / 鸿蒙 / H5                                                                 |
-| Demo    | `:holmDemo` · 页面名 `holm_dualtrack`                                                      |
+| Demo    | `:holmDemo` · `holm_dualtrack`（片元）· `holm_model`（glTF，四端）                           |
 | License | 见 [LICENSE](LICENSE)                                                                    |
 
 
@@ -34,7 +34,7 @@
 1. **每端自己接** Surface / OpenGL / Metal —— 同一套特效要写四遍桥
 2. **上完整游戏 / 自绘引擎** —— 只为页面里一块背景太重，还容易和现有 UI 抢主场
 
-Holm 的做法：给你一个组件 `HolmSurface`。你像放普通控件一样定位置和大小；把着色器源码传进去；在启动时登记要用哪种绘制后端。后端没配好就**明确报错**，不会假装画成功。
+Holm 的做法：给你一个组件 `HolmSurface`。你像放普通控件一样定位置和大小；挂上 `HolmContent`（片元着色器，或最小 glTF 模型）；在启动时登记要用哪种绘制后端。后端没配好就**明确报错**，不会假装画成功。
 
 文档里把这块矩形叫 **「岛」**（局部 GPU 区域）：周围仍是 Kuikly UI，只有岛内走 GPU。
 
@@ -61,14 +61,16 @@ holm-core  ──登记后端──►  holm-renderer-gl     （偏轻量，GLSL
 | 页面里嵌一块 GPU 画布，自己写画面         | **已有**  | 组件名 `HolmSurface`                                    |
 | 同一套 API，可选 OpenGL 或 wgpu    | **已有**  | 参数 `executor`；Demo 里可来回切                             |
 | Android / iOS / 鸿蒙 / 浏览器都能画 | **已有**  | 见下方能力表                                               |
+| 最小 glTF 英雄模型（含贴图 / MR）     | **已有**  | `HolmModelContent` + 可选 `holm-gltf`（ADR 0021，四端已验收） |
 | 知道着色器编译花了多久、现在大概几帧          | **已有**  | `onShaderCompiled` · `onPerf`                        |
 | 库自带毛玻璃 / 粒子等成品特效            | **非目标** | 自己写或抄 Demo 样本                                        |
+| 完整 PBR / Filament / 开放世界   | **非目标** | 最小 glTF，非整页 3D 引擎                                   |
 | 整页都用 Holm 画、不用 Kuikly       | **非目标** | 只适合局部一块                                              |
 | 不做界面、只在后台用 GPU 算数           | **非目标** | 用 [kmp-wgpu](https://github.com/SoFarNoBug/kmp-wgpu) |
 | 列表滑动时每行都做重度实时特效             | **非目标** | 费电且易掉帧；别这么用                                          |
 
 
-现在稳定交付的就是：**一个页面组件 + 两种可选绘制后端**（轻量 GL，或走 kmp-wgpu 的 WGSL）。
+现在稳定交付的就是：**一个页面组件 + 两种可选绘制后端**（轻量 GL，或走 kmp-wgpu）+ **可选最小 glTF Model**。
 
 ---
 
@@ -85,8 +87,9 @@ holm-core  ──登记后端──►  holm-renderer-gl     （偏轻量，GLSL
 | 模块                     | 你得到什么                                         |
 | ---------------------- | --------------------------------------------- |
 | **holm-core**          | 组件 API、后端登记（`HolmProviders`）                  |
-| **holm-renderer-gl**   | 轻量 OpenGL 绘制实现                                |
-| **holm-renderer-wgpu** | 基于 kmp-wgpu 的 WGSL 绘制实现（体积大头在 native，见 guide） |
+| **holm-renderer-gl**   | 轻量 OpenGL 绘制实现（片元 + Model GLES）             |
+| **holm-renderer-wgpu** | 基于 kmp-wgpu 的 Present（片元 FullscreenPass + ModelPass） |
+| **holm-gltf**          | 可选：CPU 解析 glb（含 Draco / baseColor 解码）；不引则无 Model |
 | **KuiklyHolmCore**     | 上面几包打包成一个依赖（启动时仍要**登记后端**；要极致控包请拆包只引 GL）      |
 
 
@@ -123,10 +126,9 @@ HolmProviders.setDefault(GlBackendProvider.ID) // 或 WgpuBackendProvider.ID
 @Composable
 fun HolmIsland(fs: String) {
     HolmSurface(
-        scene = "custom",
+        content = HolmShaderContent(source = fs),
         modifier = Modifier.fillMaxSize(),
         executor = HolmExecutor.WGPU, // 或 HolmExecutor.GL（OpenGL）
-        fragmentShader = fs,          // 你的着色器源码
         playing = true,
         onReady = { /* 画布就绪 */ },
         onError = { /* 失败时看这里，不会假装画成功 */ },
@@ -137,7 +139,7 @@ fun HolmIsland(fs: String) {
 
 - 选 OpenGL（`HolmExecutor.GL`）：`fs` 写 GLSL（类似 Shadertoy 正文，库会补外壳）  
 - 选 wgpu（`HolmExecutor.WGPU`）：`fs` 写 WGSL（需要带 `@fragment fn fs_main`）  
-- 想看成品效果：跑 `holmDemo`，打开页面 `holm_dualtrack`（霓虹隧道等）
+- 想看成品效果：跑 `holmDemo` → `holm_dualtrack`（霓虹隧道等）或 `holm_model`（glTF；四端双轨 + 贴图/MR）
 
 ---
 
@@ -149,6 +151,7 @@ fun HolmIsland(fs: String) {
 | renderer-gl            | ✅       | ✅    | ✅    | ✅    |
 | renderer-wgpu          | ✅       | ✅    | ✅    | ✅    |
 | 片元热换                   | ✅       | ✅    | ✅    | ✅    |
+| Model（glTF + 贴图/MR）   | ✅       | ✅    | ✅    | ✅    |
 | Provider 未设 / 缺 native | 失败可见    | 失败可见 | 失败可见 | 失败可见 |
 
 
@@ -171,7 +174,10 @@ A. Holm = **嵌在 Kuikly 页面里画**。底层若选 wgpu，会用到 [kmp-wg
 A. 回调里的数字是「实际画了多少次」，不是「你设的上限」。在 Android 上上限目前多半只是提示系统，不保证真限到 30。详见 [guide](docs/guide.md#onperf真实提交-fps)。
 
 **Q. 能当完整游戏引擎用吗？**  
-A. 不适合。它适合页面里**局部**一块 GPU 画面；整页自绘、复杂 3D 场景不是目标。
+A. 不适合。它适合页面里**局部**一块 GPU 画面；整页自绘、开放世界不是目标。最小 glTF（含 baseColor 贴图 / MR）可以，完整 PBR / Filament 不行。
+
+**Q. Model 和片元能同时挂吗？**  
+A. 一个岛同一时刻一种 `HolmContent`：片元用 `HolmShaderContent`，模型用 `HolmModelContent`（可选依赖 `holm-gltf`）。详见 [guide](docs/guide.md#content)。
 
 **Q. 我想动手接到工程，看哪？**  
 A. → [docs/guide.md](docs/guide.md)。想跑仓库自带 Demo / 发版 → [开发者文档](CONTRIBUTING.md)。
@@ -187,7 +193,8 @@ A. → [docs/guide.md](docs/guide.md)。想跑仓库自带 Demo / 发版 → [�
 | `[holm-renderer-gl/](holm-renderer-gl/)`     | 轻量 OpenGL 实现   |
 | `[holm-renderer-wgpu/](holm-renderer-wgpu/)` | wgpu / WGSL 实现 |
 | `[KuiklyHolmCore/](KuiklyHolmCore/)`         | 打包成一个 Maven 依赖 |
-| `[holmDemo/](holmDemo/)`                     | 可运行示例（含霓虹隧道）   |
+| `[holm-gltf/](holm-gltf/)`                   | 可选 glb 解析（Draco / 贴图解码） |
+| `[holmDemo/](holmDemo/)`                     | 可运行示例（隧道 + Model） |
 | `[docs/guide.md](docs/guide.md)`             | 接入手册           |
 | `[CONTRIBUTING.md](CONTRIBUTING.md)`         | 给维护本仓的人        |
 
