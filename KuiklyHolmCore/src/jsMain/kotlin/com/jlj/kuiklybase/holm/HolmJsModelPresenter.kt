@@ -1,6 +1,8 @@
 package com.jlj.kuiklybase.holm
 
 import com.jlj.kuiklybase.holm.gltf.GltfDocument
+import com.jlj.kuiklybase.holm.gltf.GltfImage
+import com.jlj.kuiklybase.holm.gltf.GltfImageDecoders
 import com.jlj.kuiklybase.holm.gltf.GltfMesh
 import com.jlj.kuiklybase.holm.gltf.GltfMinimalGlb
 import com.jlj.kuiklybase.holm.gltf.GltfParseException
@@ -46,7 +48,10 @@ internal object HolmJsModelPresenter {
         view.bumpModelLoadGen()
     }
 
-    /** Worker 优先；失败回退主线程 GltfDocument.parse（ADR 0020 P1）。 */
+    /**
+     * Worker 优先（mesh+Draco）；贴图像素主线程 createImageBitmap。
+     * 失败再异步主线程 parse（JPEG 经浏览器解码后注入 [GltfImageDecoders]）。
+     */
     private fun parseOffMain(
         bytes: ByteArray,
         gen: Int,
@@ -54,33 +59,35 @@ internal object HolmJsModelPresenter {
         content: HolmModelContent,
     ): Promise<Unit> {
         return Promise { resolveOuter, _ ->
-            parseInWorker(bytes)
-                .catch { _ ->
-                    Promise { resolve, reject ->
-                        try {
-                            resolve.invoke(GltfDocument.parse(bytes))
-                        } catch (t: Throwable) {
-                            reject.invoke(t)
-                        }
-                    }
+            fun deliver(doc: GltfDocument) {
+                if (gen == view.modelLoadGen()) {
+                    view.onModelDocumentReady(content, doc)
                 }
-                .then { doc ->
-                    if (gen == view.modelLoadGen()) {
-                        view.onModelDocumentReady(content, doc)
+                resolveOuter.invoke(Unit)
+            }
+            fun fail(err: dynamic) {
+                if (gen == view.modelLoadGen()) {
+                    val msg = when (err) {
+                        is GltfParseException -> err.message ?: "parse failed"
+                        is Throwable -> err.message ?: err::class.simpleName ?: "load failed"
+                        else -> err?.asDynamic()?.message?.toString()
+                            ?: err?.toString()
+                            ?: "load failed"
                     }
-                    resolveOuter.invoke(Unit)
+                    view.onModelLoadFailed("MODEL_LOAD", msg)
                 }
-                .catch { err ->
-                    if (gen == view.modelLoadGen()) {
-                        val msg = when (err) {
-                            is GltfParseException -> err.message ?: "parse failed"
-                            is Throwable -> err.message ?: err::class.simpleName ?: "load failed"
-                            else -> err?.toString() ?: "load failed"
-                        }
-                        view.onModelLoadFailed("MODEL_LOAD", msg)
-                    }
-                    resolveOuter.invoke(Unit)
-                }
+                resolveOuter.invoke(Unit)
+            }
+            // 显式嵌套 then：Kotlin/JS catch 返回 Promise 不会 flatten
+            parseInWorker(bytes).then(
+                onFulfilled = { doc -> deliver(doc) },
+                onRejected = {
+                    parseOnMainAsync(bytes).then(
+                        onFulfilled = { doc -> deliver(doc) },
+                        onRejected = { err -> fail(err) },
+                    )
+                },
+            )
         }
     }
 
@@ -110,9 +117,10 @@ internal object HolmJsModelPresenter {
                         try { URL.revokeObjectURL(url); } catch (e2) {}
                         fn(arg);
                       }
+                      // Tokyo 等大 Draco：12s 不够；贴图已不再逼回主线程全量 parse
                       timer = setTimeout(function() {
                         finish(fail, new Error('parse worker timeout'));
-                      }, 12000);
+                      }, 90000);
                       worker.onmessage = function(ev) {
                         var d = ev.data || {};
                         if (d.ok) finish(ok, d);
@@ -137,7 +145,27 @@ internal object HolmJsModelPresenter {
                     u8,
                     { data ->
                         try {
-                            resolve.invoke(documentFromWorkerData(data))
+                            val mime = data.textureMime as? String
+                            val tex = data.textureBytes
+                            if (!mime.isNullOrBlank() && tex != null) {
+                                decodeBrowserImage(mime, tex.unsafeCast<Uint8Array>()).then(
+                                    onFulfilled = { img ->
+                                        try {
+                                            resolve.invoke(documentFromWorkerData(data, img))
+                                        } catch (t: Throwable) {
+                                            reject.invoke(t)
+                                        }
+                                    },
+                                    onRejected = { err ->
+                                        val msg = err?.asDynamic()?.message?.toString()
+                                            ?: err?.toString()
+                                            ?: "createImageBitmap failed"
+                                        reject.invoke(GltfParseException(msg))
+                                    },
+                                )
+                            } else {
+                                resolve.invoke(documentFromWorkerData(data, null))
+                            }
                         } catch (t: Throwable) {
                             reject.invoke(t)
                         }
@@ -156,7 +184,161 @@ internal object HolmJsModelPresenter {
         }
     }
 
-    private fun documentFromWorkerData(data: dynamic): GltfDocument {
+    /** Worker 失败时：浏览器解码 materials[0] 贴图后注入 decoder，再 sync parse。 */
+    private fun parseOnMainAsync(bytes: ByteArray): Promise<GltfDocument> {
+        val u8 = byteArrayToUint8Array(bytes)
+        return Promise<GltfDocument> { resolve, reject ->
+            extractMat0ImageBytes(u8).then(
+                onFulfilled = { sliced: dynamic? ->
+                    if (sliced == null) {
+                        try {
+                            resolve.invoke(GltfDocument.parse(bytes))
+                        } catch (t: Throwable) {
+                            reject.invoke(t)
+                        }
+                    } else {
+                        val mime = sliced.asDynamic().mime as String
+                        val texU8 = sliced.asDynamic().bytes.unsafeCast<Uint8Array>()
+                        decodeBrowserImage(mime, texU8).then(
+                            onFulfilled = { img: GltfImage ->
+                                GltfImageDecoders.setDefault { _, _ -> img }
+                                try {
+                                    resolve.invoke(GltfDocument.parse(bytes))
+                                } catch (t: Throwable) {
+                                    reject.invoke(t)
+                                } finally {
+                                    GltfImageDecoders.setDefault(null)
+                                }
+                            },
+                            onRejected = { err -> reject.invoke(err) },
+                        )
+                    }
+                },
+                onRejected = { err -> reject.invoke(err) },
+            )
+        }
+    }
+
+    private fun extractMat0ImageBytes(glbU8: Uint8Array): Promise<dynamic?> {
+        return Promise { resolve, reject ->
+            js(
+                """
+                (function(u8, ok, fail) {
+                  try {
+                    function u32(a, o) {
+                      return a[o] | (a[o+1] << 8) | (a[o+2] << 16) | (a[o+3] << 24);
+                    }
+                    if (u8.length < 12 || u32(u8, 0) !== 0x46546C67) { ok(null); return; }
+                    var length = u32(u8, 8);
+                    var off = 12;
+                    var jsonText = null;
+                    var bin = null;
+                    while (off + 8 <= length) {
+                      var clen = u32(u8, off);
+                      var ctype = u32(u8, off + 4);
+                      off += 8;
+                      if (ctype === 0x4E4F534A) {
+                        jsonText = new TextDecoder('utf-8').decode(u8.subarray(off, off + clen)).replace(/\0+$/, '');
+                      } else if (ctype === 0x004E4942) {
+                        bin = u8.subarray(off, off + clen);
+                      }
+                      off += clen;
+                    }
+                    if (!jsonText || !bin) { ok(null); return; }
+                    var root = JSON.parse(jsonText);
+                    var mats = root.materials || [];
+                    if (!mats.length) { ok(null); return; }
+                    var pbr = (mats[0].pbrMetallicRoughness) || {};
+                    var texInfo = pbr.baseColorTexture;
+                    if (!texInfo) { ok(null); return; }
+                    var texIndex = typeof texInfo.index === 'number' ? texInfo.index : -1;
+                    var textures = root.textures || [];
+                    if (texIndex < 0 || texIndex >= textures.length) { fail(new Error('baseColorTexture index OOB')); return; }
+                    var source = typeof textures[texIndex].source === 'number' ? textures[texIndex].source : -1;
+                    var images = root.images || [];
+                    if (source < 0 || source >= images.length) { fail(new Error('texture source OOB')); return; }
+                    var image = images[source];
+                    var mime = image.mimeType || '';
+                    var viewIndex = typeof image.bufferView === 'number' ? image.bufferView : -1;
+                    var views = root.bufferViews || [];
+                    if (!mime || viewIndex < 0 || viewIndex >= views.length) { fail(new Error('image bufferView/mime missing')); return; }
+                    var view = views[viewIndex];
+                    var bo = view.byteOffset || 0;
+                    var bl = typeof view.byteLength === 'number' ? view.byteLength : 0;
+                    if (bo < 0 || bl <= 0 || bo + bl > bin.length) { fail(new Error('image slice OOB')); return; }
+                    var bytes = new Uint8Array(bl);
+                    bytes.set(bin.subarray(bo, bo + bl));
+                    ok({ mime: mime, bytes: bytes });
+                  } catch (e) { fail(e); }
+                })
+                """,
+            ).unsafeCast<(Uint8Array, (dynamic?) -> Unit, (dynamic) -> Unit) -> Unit>()(
+                glbU8,
+                { resolve.invoke(it) },
+                { reject.invoke(it) },
+            )
+        }
+    }
+
+    private fun decodeBrowserImage(mime: String, bytes: Uint8Array): Promise<GltfImage> {
+        return Promise { resolve, reject ->
+            js(
+                """
+                (function(mime, u8, ok, fail) {
+                  if (typeof createImageBitmap !== 'function') {
+                    fail(new Error('createImageBitmap unavailable'));
+                    return;
+                  }
+                  var blob = new Blob([u8], { type: mime || 'application/octet-stream' });
+                  createImageBitmap(blob).then(function(bmp) {
+                    try {
+                      var c = document.createElement('canvas');
+                      c.width = bmp.width;
+                      c.height = bmp.height;
+                      var ctx = c.getContext('2d');
+                      if (!ctx) { fail(new Error('2d context unavailable')); return; }
+                      ctx.drawImage(bmp, 0, 0);
+                      var img = ctx.getImageData(0, 0, c.width, c.height);
+                      var rgba = new Uint8Array(img.data.buffer.slice(0));
+                      if (bmp.close) try { bmp.close(); } catch (e0) {}
+                      ok({ w: c.width, h: c.height, rgba: rgba });
+                    } catch (e) { fail(e); }
+                  }).catch(fail);
+                })
+                """,
+            ).unsafeCast<(String, Uint8Array, (dynamic) -> Unit, (dynamic) -> Unit) -> Unit>()(
+                mime,
+                bytes,
+                { raw ->
+                    try {
+                        val w = (raw.w as Number).toInt()
+                        val h = (raw.h as Number).toInt()
+                        val rgbaU8 = raw.rgba.unsafeCast<Uint8Array>()
+                        val rgba = ByteArray(rgbaU8.length)
+                        val dyn = rgbaU8.asDynamic()
+                        for (i in rgba.indices) {
+                            rgba[i] = (dyn[i] as Number).toByte()
+                        }
+                        if (w <= 0 || h <= 0 || rgba.size < w * h * 4) {
+                            reject.invoke(GltfParseException("createImageBitmap bad size"))
+                        } else {
+                            resolve.invoke(GltfImage(width = w, height = h, rgba = rgba))
+                        }
+                    } catch (t: Throwable) {
+                        reject.invoke(t)
+                    }
+                },
+                { err ->
+                    val msg = err?.asDynamic()?.message?.toString()
+                        ?: err?.toString()
+                        ?: "image decode failed"
+                    reject.invoke(GltfParseException(msg))
+                },
+            )
+        }
+    }
+
+    private fun documentFromWorkerData(data: dynamic, baseColorImage: GltfImage?): GltfDocument {
         val bc = data.baseColor
         val baseColor = floatArrayOf(
             ((bc[0] as? Number)?.toFloat() ?: 1f),
@@ -183,7 +365,7 @@ internal object HolmJsModelPresenter {
         return GltfDocument(
             meshes = meshes,
             baseColorFactor = baseColor,
-            baseColorImage = null,
+            baseColorImage = baseColorImage,
             metallicFactor = metallic,
             roughnessFactor = roughness,
         )

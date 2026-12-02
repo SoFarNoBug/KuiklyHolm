@@ -1,5 +1,35 @@
 # changelog · kuikly-dev-h5
 
+## 2026-12-02（验收 · H5 Model）
+
+- [NOTE] 用户确认四端验收通过（含 H5：Tokyo JPEG/Worker、wgpu 帧率、贴图色域对齐 GL）
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（用户关）
+
+## 2026-12-02（速速改 · H5 ModelPass 色域对齐 GL）
+
+- [FIX] 重编并入仓 `kmp-wgpu-native` wasm：ModelPass 非 sRGB surface + `Rgba8Unorm` baseColor（对齐 WebGL `GL_RGBA`；Tokyo wgpu↔gl 观感）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md（四端已关）
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：宿主产物同步｜待批 0
+
+## 2026-12-02（速速改 · H5 wgpu Model 每帧贴图哈希）
+
+- [FIX] `pushModelFrameToPass` texKey 改 `rgba.hashCode()`（JS 身份哈希 O(1)，对齐 Android identity 语义）；去掉每帧 `contentHashCode`（Tokyo 大贴图 ~1s/帧）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=本单无真机验证
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：与 Android 既有写法对齐｜待批 0
+
+## 2026-12-02（速速改 · H5 Tokyo JPEG 加载）
+
+- [FIX] Worker 不再因 baseColorTexture 整模失败：传 textureBytes；主线程 `createImageBitmap` 灌贴图
+- [FIX] parse Promise 链显式嵌套（Kotlin/JS catch 不 flatten）；Worker 超时 90s；主线程回退亦异步 JPEG
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：H5 JPEG+大 Draco｜待批 0
+
+## 2026-12-02（速速改 · H5 wgpu Model 旧 wasm stride）
+
+- [FIX] 重编 `kmp_wgpu_native` wasm 入 `h5App/.../kmp-wgpu-native/`（`pos3+nrm3+uv2` + setBaseColor/MR）；消 `verts must be interleaved pos3+nrm3`
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：产物过期｜待批 0
+
 ## 2026-11-20（ADR 0020 · r3 全修 + 浏览器复验）
 
 - [FIX] P1：H5 Model GLB `parse` 走 Blob Worker（绝对 URL 挂 Draco wasm）；失败/超时回退主线程 `GltfDocument.parse`

@@ -1,5 +1,10 @@
 ﻿# changelog · kuikly-dev-android
 
+## 2026-12-02（验收 · Android Model）
+
+- [NOTE] 用户确认四端验收通过（含 Android：Model 贴图/MR 为对照基线）
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（用户关）
+
 ## 2026-11-17（ADR 0014 · 消灭 holm-runtime 命名）
 
 - [MODIFY] native / C ABI / 产物 / Bridge·Demo 名对齐 `kmp-wgpu-native` / `kmp_wgpu_*` / `HolmWgpu*` / `holm_dualtrack`（详见 dualtrack changelog + ADR 0014）

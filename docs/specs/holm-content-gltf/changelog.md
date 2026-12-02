@@ -1,5 +1,40 @@
 # changelog · HolmContent + 最小 glTF（ADR 0016）
 
+## 2026-12-02（验收 · Model 贴图/MR 四端）
+
+- [NOTE] 用户确认四端验收通过（Android / iOS / H5 / Ohos）：Tokyo 加载、wgpu 贴图色域、orbit pitch、Ohos 无 AppFreeze、H5 JPEG/Worker、wgpu 帧率
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（用户关）
+
+## 2026-12-02（速速改 · ModelPass 色域对齐 GLES）
+
+- [FIX] kmp-wgpu ModelPass：surface 优先非 sRGB（对齐 FullscreenPass）；baseColor/白贴图改 `Rgba8Unorm`（对齐 GLES `GL_RGBA`，消 H5 Tokyo wgpu↔gl 偏暗偏色）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md（四端已关）
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：与 Fullscreen 既有非 sRGB 政策对齐｜待批 0
+
+## 2026-12-02（速速改 · H5 Tokyo JPEG 加载）
+
+- [FIX] H5 Model：Worker 交贴图像素 + `createImageBitmap`（见 kuikly-dev-h5 changelog）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：H5 JPEG｜待批 0
+
+## 2026-12-02（速速改 · H5 wgpu Model 旧 wasm stride）
+
+- [FIX] 重编并同步 H5 `kmp_wgpu_native` wasm（见 kuikly-dev-h5 changelog）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：wasm 过期｜待批 0
+
+## 2026-12-02（速速改 · iOS Model orbit pitch 对齐 Android）
+
+- [FIX] iOS Bridge + GLES host pitch `+= dy`（见 kuikly-dev-ios changelog；Android/H5/Ohos 已同号）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-ios-glb.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：四端手势同向｜待批 0
+
+## 2026-12-02（速速改 · iOS wgpu Model 无贴图）
+
+- [FIX] iosApp `holm_consumeModelUploadIfAny` wgpu 支路改走 `uploadModelMeshes`（见 kuikly-dev-ios changelog）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：壳漏接｜待批 0
+
 ## 2026-12-02（速速改 · Ohos Tokyo THREAD_BLOCK_6S）
 
 - [FIX] `holm_ohos_model_copy_base_color`：67MB 逐字节循环 → `memcpy`（栈仍在 FlushVsync）

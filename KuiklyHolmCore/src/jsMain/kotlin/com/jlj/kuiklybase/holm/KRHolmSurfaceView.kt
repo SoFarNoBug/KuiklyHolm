@@ -1964,8 +1964,10 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
             pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
         val img = packed.baseColorImage
+        // JS 无 System.identityHashCode；ByteArray.hashCode() 为身份哈希 O(1)。
+        // 勿 contentHashCode——Tokyo 等大贴图每帧全量哈希会卡死（~1s/帧）
         val texKey = if (packed.useTexture && img != null) {
-            31 * img.width + 37 * img.height + img.rgba.size + img.rgba.contentHashCode()
+            31 * img.width + 37 * img.height + img.rgba.hashCode()
         } else {
             0
         }

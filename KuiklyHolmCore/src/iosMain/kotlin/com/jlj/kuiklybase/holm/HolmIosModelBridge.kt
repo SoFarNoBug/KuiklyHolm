@@ -252,8 +252,9 @@ object HolmIosModelBridge {
         fun nudgeOrbit(dx: Float, dy: Float) {
             val content = _content ?: return
             if (!content.orbitEnabled) return
+            // 对齐 Android：yaw -= dx；pitch += dy（指滑与转台同向）
             _yaw -= dx * 0.01f
-            _pitch = (_pitch - dy * 0.01f).coerceIn(-1.2f, 1.2f)
+            _pitch = (_pitch + dy * 0.01f).coerceIn(-1.2f, 1.2f)
             content.setYaw(_yaw)
             content.setPitch(_pitch)
         }

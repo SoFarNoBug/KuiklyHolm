@@ -258,9 +258,9 @@ typedef struct {
     if (!_orbitEnabled) {
         return;
     }
-    // 与 Android / Bridge 同向
+    // 对齐 Android：yaw -= dx；pitch += dy
     _yaw -= dx * 0.01f;
-    _pitch = fminf(1.2f, fmaxf(-1.2f, _pitch - dy * 0.01f));
+    _pitch = fminf(1.2f, fmaxf(-1.2f, _pitch + dy * 0.01f));
 }
 
 - (void)holm_setColorR:(float)r g:(float)g b:(float)b a:(float)a {

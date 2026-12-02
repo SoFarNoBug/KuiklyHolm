@@ -651,12 +651,12 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
             [self holm_fireReady];
         }
     } else if (_modelHandle != 0) {
-        BOOL ok = [HolmDemoHolmWgpuIosBridge.shared setMeshesModelHandle:_modelHandle
-                                                                  verts:snap.verts
-                                                                indices:snap.indices];
+        // 与 Ohos 对齐：mesh + baseColor 同路径（勿只 setMeshes，否则 wgpu 无贴图）
+        BOOL ok = [HolmDemoHolmWgpuIosBridge.shared uploadModelMeshesHandle:_modelHandle
+                                                                 sessionId:_modelSessionId];
         if (!ok) {
             [bridge requeueSnapshotSessionId:_modelSessionId snapshot:snap];
-            [self holm_fireError:@"MODEL_MESH" message:@"ModelPass setMeshes failed"];
+            [self holm_fireError:@"MODEL_MESH" message:@"ModelPass uploadModelMeshes failed"];
             return;
         }
         if (!_readyFired) {

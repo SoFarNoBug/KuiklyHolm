@@ -1,5 +1,10 @@
 # changelog · kuikly-dev-ohos
 
+## 2026-12-02（验收 · Ohos Model）
+
+- [NOTE] 用户确认四端验收通过（含 Ohos：Tokyo 无 AppFreeze、贴图/MR、orbit）
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（用户关）
+
 ## 2026-12-02（速速改 · Tokyo THREAD_BLOCK_6S）
 
 - [FIX] `copy_base_color` 逐字节 → `memcpy`；JPEG `SetDesiredSize(2048)`（见 holm-content-gltf changelog）

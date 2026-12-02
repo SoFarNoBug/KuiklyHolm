@@ -1,5 +1,22 @@
 # changelog · kuikly-dev-ios
 
+## 2026-12-02（验收 · iOS Model）
+
+- [NOTE] 用户确认四端验收通过（含 iOS：wgpu 贴图、orbit pitch 与 Android 同号）
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（用户关）
+
+## 2026-12-02（速速改 · iOS Model orbit pitch 对齐 Android）
+
+- [FIX] `HolmIosModelBridge` / `KRHolmGlesModelHostView`：`pitch -= dy` → `+= dy`（四端同 Android）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-ios-glb.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：符号对齐｜待批 0
+
+## 2026-12-02（速速改 · iOS wgpu Model 无贴图）
+
+- [FIX] `KRHolmSurface` wgpu 灌网：`setMeshes` → `uploadModelMeshes`（同灌 baseColor；对齐 Ohos）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：壳漏接贴图｜待批 0
+
 ## 2026-11-19（审查回执行 · holm-ios-glb · device-verify）
 
 - [NOTE] 审查回执行：用户确认 iPhone Duo Simulator 验证 OK → 关 `P1-device-verify`（表 `device-check-list/holm-ios-glb.md` #1–#9/#11 过；#10 负向跳过）

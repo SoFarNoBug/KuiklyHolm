@@ -3,7 +3,7 @@ package com.jlj.kuiklybase.holm.gltf
 /**
  * @CreateDate: 2026/12/02
  * @Author: jlj
- * @Description: H5 默认：PNG 走 common；JPEG 走 Worker/自定义解码器。
+ * @Description: H5 默认 sync：仅 PNG。JPEG 由 HolmJsModelPresenter createImageBitmap 注入 decoder。
  */
 internal actual fun platformDefaultGltfImageDecoder(): GltfImageDecoder =
     GltfImageDecoder { mimeType, bytes ->
@@ -11,7 +11,7 @@ internal actual fun platformDefaultGltfImageDecoder(): GltfImageDecoder =
             "image/png" -> GltfPngDecoder.decode(bytes)
             "image/jpeg", "image/jpg" ->
                 throw GltfParseException(
-                    "H5 default decoder has no sync JPEG; set GltfImageDecoders or use Worker",
+                    "H5 sync decoder has no JPEG; Presenter must inject createImageBitmap decode",
                 )
             else -> throw GltfParseException("Unsupported image mime: $mimeType")
         }

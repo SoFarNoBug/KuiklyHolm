@@ -37,13 +37,19 @@ self.onmessage = function (ev) {
           indices: m.indices
         });
       }
-      self.postMessage({
+      var payload = {
         ok: true,
         baseColor: doc.baseColor,
         metallicFactor: doc.metallicFactor,
         roughnessFactor: doc.roughnessFactor,
-        meshes: meshes
-      }, transfer);
+        meshes: meshes,
+        textureMime: doc.textureMime || null,
+        textureBytes: doc.textureBytes || null
+      };
+      if (doc.textureBytes && doc.textureBytes.buffer) {
+        transfer.push(doc.textureBytes.buffer);
+      }
+      self.postMessage(payload, transfer);
     } catch (e) {
       self.postMessage({ ok: false, err: (e && e.message) ? e.message : String(e) });
     }
@@ -130,6 +136,9 @@ function assemble(root, bin) {
   var baseColor = [1, 1, 1, 1];
   var metallicFactor = 1;
   var roughnessFactor = 1;
+  var requiresUv = false;
+  var textureMime = null;
+  var textureBytes = null;
   if (materials.length > 0) {
     var pbr = materials[0].pbrMetallicRoughness || {};
     var f = pbr.baseColorFactor;
@@ -138,9 +147,12 @@ function assemble(root, bin) {
     }
     if (typeof pbr.metallicFactor === 'number') metallicFactor = pbr.metallicFactor;
     if (typeof pbr.roughnessFactor === 'number') roughnessFactor = pbr.roughnessFactor;
-    // ADR 0021：贴图须主线程 GltfImageDecoder；Worker 有 baseColorTexture 则 fail → 回退主线程 parse
+    // ADR 0021：mesh 在 Worker 解；baseColor 像素交主线程 createImageBitmap（避免 JPEG 无 sync decoder）
     if (pbr.baseColorTexture) {
-      throw new Error('baseColorTexture requires main-thread decode');
+      requiresUv = true;
+      var sliced = sliceBaseColorImage(pbr.baseColorTexture, root, bufferViews, bin);
+      textureMime = sliced.mime;
+      textureBytes = sliced.bytes;
     }
   }
   var sceneIndex = typeof root.scene === 'number' ? root.scene : 0;
@@ -152,20 +164,56 @@ function assemble(root, bin) {
     for (var ni = 0; ni < nodes.length; ni++) rootNodes.push(ni);
   }
   var out = [];
+  var hadAnyUv = false;
   var identity = mat4Identity();
   for (var r = 0; r < rootNodes.length; r++) {
-    walk(rootNodes[r], identity, nodes, meshesJson, accessors, bufferViews, bin, out);
+    walk(rootNodes[r], identity, nodes, meshesJson, accessors, bufferViews, bin, out, function () { hadAnyUv = true; });
   }
   if (out.length === 0) throw new Error('No mesh primitives found');
+  if (requiresUv && !hadAnyUv) {
+    throw new Error('baseColorTexture present but no TEXCOORD_0 on meshes');
+  }
   return {
     meshes: out,
     baseColor: baseColor,
     metallicFactor: metallicFactor,
-    roughnessFactor: roughnessFactor
+    roughnessFactor: roughnessFactor,
+    textureMime: textureMime,
+    textureBytes: textureBytes
   };
 }
 
-function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin, out) {
+function sliceBaseColorImage(texInfo, root, bufferViews, bin) {
+  var texIndex = typeof texInfo.index === 'number' ? texInfo.index : -1;
+  var textures = root.textures || [];
+  if (texIndex < 0 || texIndex >= textures.length) {
+    throw new Error('baseColorTexture index OOB: ' + texIndex);
+  }
+  var source = typeof textures[texIndex].source === 'number' ? textures[texIndex].source : -1;
+  var images = root.images || [];
+  if (source < 0 || source >= images.length) {
+    throw new Error('texture source OOB: ' + source);
+  }
+  var image = images[source];
+  var mime = image.mimeType || '';
+  var viewIndex = typeof image.bufferView === 'number' ? image.bufferView : -1;
+  if (viewIndex < 0 || viewIndex >= bufferViews.length) {
+    throw new Error('image bufferView missing (uri-only images unsupported)');
+  }
+  if (!mime) throw new Error('image mimeType missing');
+  var view = bufferViews[viewIndex];
+  var offset = view.byteOffset || 0;
+  var length = typeof view.byteLength === 'number' ? view.byteLength : 0;
+  if (offset < 0 || length <= 0 || offset + length > bin.length) {
+    throw new Error('image bufferView slice OOB');
+  }
+  // copy：原 bin 可能仍被 mesh 视图引用；transfer 须独立 buffer
+  var bytes = new Uint8Array(length);
+  bytes.set(bin.subarray(offset, offset + length));
+  return { mime: mime, bytes: bytes };
+}
+
+function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin, out, onUv) {
   if (nodeIndex < 0 || nodeIndex >= nodes.length) return;
   var node = nodes[nodeIndex];
   var local = nodeMatrix(node);
@@ -180,7 +228,7 @@ function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin,
       var attrs = prim.attributes || {};
       var posAcc = typeof attrs.POSITION === 'number' ? attrs.POSITION : -1;
       if (posAcc < 0) continue;
-      var positions, normals, uvs, indices, hadNormals;
+      var positions, normals, uvs, indices, hadNormals, hadUv;
       var dracoExt = prim.extensions && prim.extensions.KHR_draco_mesh_compression;
       if (dracoExt) {
         var decoded = decodeDracoPrimitive(dracoExt, bufferViews, bin);
@@ -190,8 +238,9 @@ function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin,
         var nFrom = floatAttrFromDraco(decoded, attrMap, 'NORMAL', 3);
         hadNormals = !!nFrom;
         normals = nFrom || new Float32Array(positions.length);
-        uvs = floatAttrFromDraco(decoded, attrMap, 'TEXCOORD_0', 2) ||
-          new Float32Array((positions.length / 3) * 2);
+        var uvFrom = floatAttrFromDraco(decoded, attrMap, 'TEXCOORD_0', 2);
+        hadUv = !!uvFrom;
+        uvs = uvFrom || new Float32Array((positions.length / 3) * 2);
         if (decoded.indices && decoded.indices.length) {
           indices = decoded.indices;
         } else {
@@ -206,6 +255,7 @@ function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin,
           ? readFloat3Accessor(accessors, bufferViews, bin, nAcc)
           : new Float32Array(positions.length);
         var uvAcc = typeof attrs.TEXCOORD_0 === 'number' ? attrs.TEXCOORD_0 : -1;
+        hadUv = uvAcc >= 0;
         uvs = uvAcc >= 0
           ? readFloat2Accessor(accessors, bufferViews, bin, uvAcc)
           : new Float32Array((positions.length / 3) * 2);
@@ -217,6 +267,7 @@ function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin,
           for (var jj = 0; jj < indices.length; jj++) indices[jj] = jj;
         }
       }
+      if (hadUv && onUv) onUv();
       if (!hadNormals) computeFlatNormals(positions, indices, normals);
       transformPositions(positions, world);
       transformNormals(normals, world);
@@ -231,7 +282,7 @@ function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin,
   }
   var children = node.children || [];
   for (var c = 0; c < children.length; c++) {
-    walk(children[c], world, nodes, meshesJson, accessors, bufferViews, bin, out);
+    walk(children[c], world, nodes, meshesJson, accessors, bufferViews, bin, out, onUv);
   }
 }
 
