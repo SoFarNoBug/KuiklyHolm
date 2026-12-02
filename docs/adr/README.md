@@ -26,4 +26,4 @@
 | [0018](./0018-ios-model-dual-track-present.md) | **iOS Model** · GLES + Metal ModelPass 双轨 |
 | [0019](./0019-ohos-model-dual-track-present.md) | **鸿蒙 Model** · GLES + wgpu ModelPass 双轨 |
 | [0020](./0020-h5-model-dual-track-present.md) | **H5 Model** · WebGL + wasm ModelPass 双轨 |
-| [0021](./0021-model-basecolor-texture-and-mr.md) | **Model 贴图 + MR 因子** · GltfImageDecoder SPI；多灯 glTF-like BRDF |
+| [0021](./0021-model-basecolor-texture-and-mr.md) | **Model 贴图 + MR 因子** · GltfImageDecoder SPI；多灯 glTF-like BRDF；**四端已验收** |

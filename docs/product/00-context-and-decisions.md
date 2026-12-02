@@ -118,6 +118,7 @@ Stage 0 曾在 2026-11-12 选 **Lite(A)**（ADR 0002），目标是「特效尖�
 | D12 | **身份：通用渲染底座**（ADR 0007）；不绑定单一业务 | **修订锁定** |
 | D13 | **目标拆包** holm-core / holm-renderer-gl / holm-renderer-wgpu + Provider（ADR 0008）；四端 Present 已对齐；**Maven 独立坐标已发**（含可选 `holm-gltf`）；**物理拆仓不做**（同仓） | **锁定** |
 | D14 | **kmp-wgpu** 原语层在 Holm 之下（ADR 0013 + **0014**）：Kotlin 脸、Present 可选；native 目录/crate/产物/C ABI 为 `kmp-wgpu-native` / `kmp_wgpu_native` / `kmp_wgpu_*`（旧名 holm-runtime 已废）；v1 Present 四端；v1.1 Compute+回读四端 | **锁定** |
+| D15 | **Model baseColor 贴图 + MR 因子**（ADR 0021）：`GltfImageDecoder` 在 `holm-gltf`；lit≤8 灯 glTF-like BRDF；四端 GLES + ModelPass 已验收（2026-12-02）；`albedoOverrideUri` 未接线；真线性色管另单 | **锁定** |
 
 ## 6. 成功标准
 
@@ -138,7 +139,7 @@ Stage 0 曾在 2026-11-12 选 **Lite(A)**（ADR 0002），目标是「特效尖�
 | O0 | 历史 Stage 0 选 Lite 还是 Standard | **历史关闭 → Lite(A)**；**身份已由 ADR 0007 取代** |
 | O1 | Standard Runtime：wgpu vs 其它 | 尖刺默认 wgpu；正式全量另决 |
 | O2 | Backdrop：07 推荐默认是否采纳 | 书面前慎承诺 |
-| O3 | 3D / Filament | **关闭 → ADR 0016**：自研最小 glTF（`HolmModelContent` + 可选 `holm-gltf`）；**不**引入 Filament；GL+wgpu 统一 API；Model 真画 Android 优先 |
+| O3 | 3D / Filament | **关闭 → ADR 0016**：自研最小 glTF（`HolmModelContent` + 可选 `holm-gltf`）；**不**引入 Filament；GL+wgpu 统一 API；Model 真画四端（0018–0020）+ 贴图/MR（**0021 已验收**） |
 | O4 | 与 GearUI 边界 | 定仓后 |
 | O5 | 是否远期开源/多框架 | **非当前**；另 ADR |
 | O6 | 与 ParticleEngine 等消费者的接入契约（仅示例，非身份） | 另单；算力面应走 `kmp-wgpu`（ADR 0013），不绑 Holm |

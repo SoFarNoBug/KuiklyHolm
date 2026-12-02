@@ -144,13 +144,13 @@ _Avoid_：`LITE_PENDING` 冒充完成；用 GLES 冒充 wgpu；另挂第二 XCom
 
 - 身份：ADR 0007；目标拆包：ADR 0008（`holm-renderer-*`；四端 Present 已对齐；**Maven 独立坐标已发**；**物理拆仓不做**）
 - 下沉原语：ADR 0013 v1 Present + **v1.1 headless Compute+回读**（`:kmp-wgpu`；四端）；目录/ABI 物理改名见 **ADR 0014**
-- Demo：Home「示例 / 双渲染后端」(`holm_dualtrack`) +「kmp-wgpu Compute 回读」；页内 chip 切隧道 / IQ / 程序化海洋 / 电缆巢；官方五席源码已删
+- Demo：Home「示例 / 双渲染后端」(`holm_dualtrack`) +「kmp-wgpu Compute 回读」+「Model / glTF」(`holm_model`：Flamingo / Tokyo / Duck…)；官方五席源码已删
 - iOS：ADR 0009 泵仍 ObjC；Present 经 `HolmWgpuIosBridge` → kmp-wgpu；renderer-gl GLES 子树（`gles2-ios` / `wgpu-m0*`）
-- 鸿蒙：ADR 0010 renderer-wgpu + ADR 0011 renderer-gl（同 XC EGL，`gles2-ohos`）；真机隧道/互切待勾
+- 鸿蒙：ADR 0010 renderer-wgpu + ADR 0011 renderer-gl（同 XC EGL，`gles2-ohos`）
 - 独立仓：ADR 0015 已落地（`~/Studio/kmp/kmp-wgpu`；Maven `0.1.0`；关 O7；真机表已勾）
 - kmp-wgpu 分发：CocoaPods / ohpm / npm / GitHub Release **0.1.x 均已发**（npm=`@sofarnobug/kmp-wgpu-native@0.1.0`；ohpm=`@jlj/…@0.1.1`；见 kmp-wgpu `CHANGELOG.md`）
 - `holm_api` L3：已与 ADR 0007/0008/0013 对齐（2026-11-18）
 - **Model Content**：ADR 0016 — `HolmContent` 契约；自研最小 glTF；关 O3（非 Filament）
 - **Model 真画**：Android + iOS + Ohos + H5 双轨（ADR 0018/0019/0020）；H5 gl=`webgl-model`，wgpu=ModelPass（无 WebGPU → `BLOCKED`）
 - **Draco**：ADR 0017 — `holm-gltf` 硬依赖独立仓 `kmp-draco`（Rust `draco-core`；M1 iOS/Ohos/Wasm）；Tokyo / `KHR_draco` 已接线；文档见 `~/Studio/kmp/kmp-draco`
-- **Model 贴图 + MR**：ADR 0021 — baseColor 贴图 + metallic/roughness 因子；`GltfImageDecoder` 可替换；lit 最多 8 灯 glTF-like BRDF；`albedoOverrideUri` 未接线
+- **Model 贴图 + MR**：ADR 0021 — baseColor + metallic/roughness；`GltfImageDecoder`；lit≤8；**四端验收通过（2026-12-02）**；orbit pitch 与 Android 同号；ModelPass 色域对齐 GLES（非 sRGB + `Rgba8Unorm`）；`albedoOverrideUri` 未接线

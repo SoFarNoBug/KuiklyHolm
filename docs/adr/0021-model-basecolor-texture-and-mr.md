@@ -1,6 +1,6 @@
 # ADR 0021: Model baseColor 贴图 + metallic/roughness 因子（可替换解码器）
 
-- Status: Accepted
+- Status: Accepted（**Implemented · 四端验收 2026-12-02**）
 - Date: 2026-12-02
 - Branch: `feat/holm-model-content-android`
 
@@ -25,8 +25,11 @@ ADR 0016 最小 glTF 已四端真画，但 Present 仅单色 `u_color` + 可选 
 
 ## Consequences
 
-- 须改：`holm-gltf` IR/SPI、`HolmModelContent`、MeshUpload、四端 GLES、kmp-wgpu ModelPass、Demo/guide。
+- 已改：`holm-gltf` IR/SPI、`HolmModelContent`、MeshUpload、四端 GLES、kmp-wgpu ModelPass、Demo/guide。
 - 包体：引 `holm-gltf` 的宿主多出贴图像素峰值内存；Shader-only 宿主仍可不引。
+- **色域（双轨观感）**：GLES/`GL_RGBA` 为对照；ModelPass surface **优先非 sRGB**，baseColor **`Rgba8Unorm`**（与 FullscreenPass 一致；勿再优先 sRGB + `UnormSrgb` 冒充对齐 GLES）。真线性 glTF 色管另单。
+- **H5**：大图 JPEG 经 Worker 交 `textureBytes` + 主线程 `createImageBitmap`；贴图 dirty key 用身份哈希（勿每帧 `contentHashCode`）。
+- **验收（2026-12-02）**：Android / iOS / H5 / Ohos 用户确认通过（Tokyo 加载、贴图、orbit、Ohos 无 AppFreeze、H5 wgpu 帧率/色域）；表 `device-check-list/holm-model-texture-mr.md`。
 
 ## Relates
 

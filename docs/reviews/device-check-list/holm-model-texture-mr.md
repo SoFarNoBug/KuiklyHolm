@@ -12,9 +12,9 @@
 
 ## 结果
 
-- 机型 / 浏览器：（待勾）
-- 日期：（待勾）
-- 结论：（待勾）
+- 机型 / 浏览器：Android + iOS + H5 + Ohos（用户四端验收）
+- 日期：2026-12-02
+- 结论：**通过**（用户确认：Tokyo 加载、贴图/MR、orbit pitch、Ohos 无 AppFreeze、H5 JPEG/Worker + wgpu 帧率/色域）
 
 ## 步骤
 

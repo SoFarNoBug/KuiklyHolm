@@ -182,9 +182,9 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 |---|---|
 | `null` / 空 | 清屏，**不**报错 |
 | `HolmShaderContent(source, vertexSource?, warpAmount?, scrollSpeed?)` | 片元。GL=Shadertoy **正文**；wgpu=WGSL（含 `@fragment fn fs_main`） |
-| `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）；H5 gl=`webgl-model`，wgpu=ModelPass |
+| `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）+ **贴图/MR**（ADR 0021，四端已验收）；H5 gl=`webgl-model`，wgpu=ModelPass |
 
-`HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。`setMetallic` / `setRoughness` 热覆盖 glb 因子（不重载）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
+`HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch；**pitch 符号四端与 Android 同号**）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。`setMetallic` / `setRoughness` 热覆盖 glb 因子（不重载）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
 
 **Model 贴图 / MR（ADR 0021）**
 
@@ -193,6 +193,8 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 - 显式 `solidColorRgba` → 整模单色，**不用贴图**。`albedoOverrideUri` **未实现**（勿依赖）。
 - `lights` 空：unlit = 贴图×factor（或 solid），**忽略** MR。有灯：最多 8 盏累加；BRDF 靠近 glTF metallic-roughness（四端同一伪代码）。
 - 有贴图引用但解码失败 / 非 PNG·JPEG / 无 UV → fail-loud（`MODEL_LOAD` / 解析异常），禁止静默素色冒充。
+- **色域**：GLES 对照为 `GL_RGBA`；wgpu ModelPass 用非 sRGB surface + `Rgba8Unorm` baseColor（对齐双轨观感；真线性 glTF 另单）。
+- **H5**：Worker 可回传 mesh + `textureBytes`；JPEG 主线程 `createImageBitmap`；Tokyo 等大 Draco+JPEG 资产已验收。
 
 **lit 伪代码（四端必须同构）**
 
@@ -329,7 +331,7 @@ fun HolmIsland(fs: String) {
 ```
 
 - GL 路径喂 **GLSL Shadertoy 正文**；wgpu 路径喂 **WGSL**（两端样本见 Demo `NeonTunnelShaders` 等）。
-- 完整双轨：`holmDemo` → page `holm_dualtrack`；Model：`holm_model`（四端，ADR 0018/0019/0020）。
+- 完整双轨：`holmDemo` → page `holm_dualtrack`；Model：`holm_model`（四端 Present ADR 0018/0019/0020 + 贴图/MR ADR 0021 已验收）。
 
 ## 能力矩阵
 
@@ -338,7 +340,7 @@ fun HolmIsland(fs: String) {
 | renderer-gl | ✅ | ✅ | ✅ | ✅ |
 | renderer-wgpu | ✅ | ✅ | ✅ | ✅ |
 | ShaderContent 热换 | ✅ | ✅ | ✅ | ✅ |
-| ModelContent（glTF） | ✅ GL=GLES；wgpu=`ModelPass` | ✅ GLES + Metal ModelPass（ADR 0018） | ✅ GLES + ModelPass（ADR 0019） | ✅ WebGL + wasm ModelPass（ADR 0020） |
+| ModelContent（glTF） | ✅ GLES + ModelPass；贴图/MR（0021） | ✅ GLES + Metal ModelPass；贴图/MR | ✅ GLES + ModelPass；贴图/MR | ✅ WebGL + wasm ModelPass；贴图/MR |
 | Provider 未设 | 失败 | 失败 | 失败 | 失败 |
 | `onPerf` 真实提交 | ✅ | ✅ | ✅ | ✅ |
 
@@ -355,6 +357,8 @@ wgpu 路径上各端**实际图形后端**（Vulkan / Metal / GLES / WebGPU…�
 | 业务仍传 `fragmentShader` Attr | 编译失败 / 无效 | 改用 `HolmShaderContent`（ADR 0016） |
 | H5 wgpu 无 WebGPU | `BLOCKED` | 诚实失败；勿用 WebGL 冒充（ADR 0020） |
 | 只用 Shader 却引 `:holm-gltf` | 包体变大 | Model 可选依赖；Shader 宿主可不引 |
+| H5 Tokyo 卡死 / wgpu ~1s/帧 | 主线程 JPEG 同步解码或每帧 `contentHashCode` | 用现网 Worker+`createImageBitmap`；texKey 身份哈希（ADR 0021） |
+| wgpu Model 比 GL 明显偏暗 | ModelPass 曾优先 sRGB + `UnormSrgb` | 对齐 GLES：非 sRGB surface + `Rgba8Unorm`；须重编 native/wasm |
 | 列表里挂多岛实时泵 | 掉帧 / 耗电 | 局部少岛；列表默认禁实时重岛 |
 | 无窗口 GPGPU 塞进 Holm | API 不对口 | 直接用 kmp-wgpu Headless |
 | 把系统玻璃当 Holm 完成 | 验收争议 | 非目标；勿冒充四端一致底座 |
@@ -368,7 +372,7 @@ wgpu 路径上各端**实际图形后端**（Vulkan / Metal / GLES / WebGPU…�
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 维护：起 Demo / 发版 |
 | [`holmDemo/`](../holmDemo/) | 双轨隧道 + Model 样本 |
 | [`holm-core/`](../holm-core/) | 岛 API / Content / Providers |
-| [`holm-gltf/`](../holm-gltf/) | 可选 GLB 解析（CPU）；Android 上 `KHR_draco` → `kmp-draco` |
+| [`holm-gltf/`](../holm-gltf/) | 可选 GLB 解析（CPU）；`KHR_draco` → `kmp-draco`；baseColor → `GltfImageDecoder` |
 | [`../kmp-draco`](../../kmp-draco/) | 独立仓 Draco 比特流解码（`io.github.sofarnobug:kmp-draco`；旁路仓在则默认 includeBuild；`kmp.draco.local=false` 走 Maven） |
 | [`holm-renderer-gl/`](../holm-renderer-gl/) | Lite GL |
 | [`holm-renderer-wgpu/`](../holm-renderer-wgpu/) | wgpu Present 薄适配 |

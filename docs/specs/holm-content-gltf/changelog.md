@@ -1,5 +1,15 @@
 # changelog · HolmContent + 最小 glTF（ADR 0016）
 
+## 2026-12-02（文档 · ADR 0021 收口）
+
+- [MODIFY] CONTEXT / guide / 00·D15 / glossary / ADR 0021 Consequences / 真机表结果：四端验收通过；ModelPass 色域对齐 GLES
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（已关）
+
+## 2026-12-02（文档 · README / CONTRIBUTING / guide）
+
+- [MODIFY] 根 README / CONTRIBUTING / `docs/guide.md`：Model 贴图/MR 四端已验收、Demo `holm_model`、色域与 H5 避坑
+- 轻量治理：路径=速速改｜sediment=否｜gate=跳过｜真机表=device-check-list/holm-model-texture-mr.md（已关）
+
 ## 2026-12-02（验收 · Model 贴图/MR 四端）
 
 - [NOTE] 用户确认四端验收通过（Android / iOS / H5 / Ohos）：Tokyo 加载、wgpu 贴图色域、orbit pitch、Ohos 无 AppFreeze、H5 JPEG/Worker、wgpu 帧率

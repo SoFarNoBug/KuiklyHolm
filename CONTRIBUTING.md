@@ -70,12 +70,14 @@ node static_server/serve/index.js
 ```
 
 打开：`http://localhost:8080/?page_name=home` → Holm 入口。  
-改 Demo 后重跑 `packLocalJsBundleDebug` 并重启 8083；改 `webpack.config.d` 后必须重启 webpack；改 `assets` 后重跑 `copyAssetsToWebpackDevServer`。
+改 Demo 后重跑 `packLocalJsBundleDebug` 并重启 8083；改 `webpack.config.d` 后必须重启 webpack；改 `assets` 后重跑 `copyAssetsToWebpackDevServer`。  
+改 `KuiklyHolmCore` jsMain 后须 `:h5App:compileDevelopmentExecutableKotlinJs`（或重启 `jsBrowserDevelopmentRun`）；改 **kmp-wgpu** ModelPass / wasm 后重跑 `kmp-wgpu-native/build-wasm.sh` 并同步 `h5App/.../kmp-wgpu-native/`。
 
 | pageName | 角色 |
 |---|---|
 | `home` | 入口 |
-| `holm_spike` | Stage 0 Lite 尖刺（frost / glow / liquid_approx） |
+| `holm_dualtrack` | 双轨片元（隧道 / IQ / 海洋…） |
+| `holm_model` | 最小 glTF（四端；贴图/MR；Tokyo 等） |
 
 完整拓扑与白屏排障以 runbook 为准：**[docs/specs/kuikly-dev-h5/runbook.md](docs/specs/kuikly-dev-h5/runbook.md)**。
 
@@ -87,10 +89,16 @@ node static_server/serve/index.js
 | 鸿蒙起服 / 排障 | [docs/specs/kuikly-dev-ohos/runbook.md](docs/specs/kuikly-dev-ohos/runbook.md) |
 | iOS 起服 / 排障 | [docs/specs/kuikly-dev-ios/runbook.md](docs/specs/kuikly-dev-ios/runbook.md) |
 
+## Model / kmp-wgpu 联调提示
+
+- Model 贴图/MR：产品决策 **ADR 0021**；真机表 [`device-check-list/holm-model-texture-mr.md`](docs/reviews/device-check-list/holm-model-texture-mr.md)（2026-12-02 四端已关）。
+- 改 `kmp-wgpu-native` ModelPass（色域 / UV / 贴图）后：**各端分别** `build-android.sh` / `build-ios.sh` / `build-ohos.sh` / `build-wasm.sh`，再拷入 Holm App / `h5App` resources（Gradle **不**编 Rust）。
+- ModelPass 色域与 GLES 对齐：surface **优先非 sRGB** + baseColor `Rgba8Unorm`（见 kmp-wgpu CHANGELOG / guide）。
+
 ## 审查与真机表
 
 - [docs/reviews/](docs/reviews/README.md)
-- 真机勾选：`docs/reviews/device-check-list/`
+- 真机勾选：`docs/reviews/device-check-list/`（Model 贴图表见上）
 
 ## 发布到 Maven Central / mavenLocal
 
