@@ -37,6 +37,11 @@ struct HolmXcIsland {
     uint64_t modelHandle = 0;
     HolmXcModelGl modelGl;
     bool modelMeshUploaded = false;
+    /**
+     * OnFrame 放锁做大 mesh/贴图上传时置 true；DestroyModelGpu 自旋等待。
+     * 用 `__atomic_*` 访问（岛需可 move；OH STL 无 try_emplace）。
+     */
+    bool modelHeavyWork = false;
     /** Model orbit：C-API DispatchTouchEvent 跟踪（配 libraryname 时 ArkTS onTouch 不触发） */
     float modelLastTouchX = 0.f;
     float modelLastTouchY = 0.f;

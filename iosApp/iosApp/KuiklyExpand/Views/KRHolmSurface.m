@@ -5,6 +5,8 @@
 #import <OpenKuiklyIOSRender/KRComponentDefine.h>
 #import <QuartzCore/QuartzCore.h>
 #import <holmDemo/holmDemo.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 /**
  * @CreateDate: 2026/11/14
@@ -617,6 +619,29 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
         float lz = light.size > 3 ? [light getIndex:3] : 0.4f;
         float inten = light.size > 4 ? [light getIndex:4] : 1.f;
         [_glesModelHost holm_setLit:lit lightDirX:lx y:ly z:lz intensity:inten];
+        HolmDemoKotlinFloatArray *mr = [bridge materialFactorsSessionId:_modelSessionId];
+        float metallic = mr.size > 0 ? [mr getIndex:0] : 0.f;
+        float roughness = mr.size > 1 ? [mr getIndex:1] : 1.f;
+        [_glesModelHost holm_setMaterialMetallic:metallic roughness:roughness];
+        HolmDemoKotlinIntArray *texSize = [bridge baseColorSizeSessionId:_modelSessionId];
+        int32_t tw = texSize.size > 0 ? [texSize getIndex:0] : 0;
+        int32_t th = texSize.size > 1 ? [texSize getIndex:1] : 0;
+        HolmDemoKotlinByteArray *rgbaK = [bridge baseColorRgbaBytesSessionId:_modelSessionId];
+        if (tw > 0 && th > 0 && rgbaK != nil && rgbaK.size >= (int32_t)tw * th * 4) {
+            size_t nbytes = (size_t)tw * (size_t)th * 4u;
+            uint8_t *rgba = (uint8_t *)malloc(nbytes);
+            if (rgba) {
+                for (size_t i = 0; i < nbytes; i++) {
+                    rgba[i] = (uint8_t)[rgbaK getIndex:(int32_t)i];
+                }
+                [_glesModelHost holm_setBaseColorRgba:rgba width:tw height:th];
+                free(rgba);
+            } else {
+                [_glesModelHost holm_clearBaseColor];
+            }
+        } else {
+            [_glesModelHost holm_clearBaseColor];
+        }
         if (!_readyFired) {
             _readyFired = YES;
             _blockedNotified = NO;
@@ -942,6 +967,10 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
             float lz = light.size > 3 ? [light getIndex:3] : 0.4f;
             float inten = light.size > 4 ? [light getIndex:4] : 1.f;
             [_glesModelHost holm_setLit:lit lightDirX:lx y:ly z:lz intensity:inten];
+            HolmDemoKotlinFloatArray *mr = [bridge materialFactorsSessionId:_modelSessionId];
+            float metallic = mr.size > 0 ? [mr getIndex:0] : 0.f;
+            float roughness = mr.size > 1 ? [mr getIndex:1] : 1.f;
+            [_glesModelHost holm_setMaterialMetallic:metallic roughness:roughness];
             [_glesModelHost holm_drawFrame];
         } else if (_modelHandle != 0) {
             CGSize px = _metalHost.metalLayer.drawableSize;

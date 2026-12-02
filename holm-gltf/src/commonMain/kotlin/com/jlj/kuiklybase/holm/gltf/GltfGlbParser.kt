@@ -3,7 +3,7 @@ package com.jlj.kuiklybase.holm.gltf
 /**
  * @CreateDate: 2026/11/18
  * @Author: jlj
- * @Description: 最小 GLB（glTF 2.0）解析：全静态 mesh + baseColor 因子。
+ * @Description: 最小 GLB（glTF 2.0）解析：全静态 mesh + baseColor 贴图/因子 + MR 因子（ADR 0021）。
  */
 internal object GltfGlbParser {
     private const val MAGIC = 0x46546C67 // glTF
@@ -64,6 +64,11 @@ internal object GltfGlbParser {
         val needsDraco = requiredExt.any { it == "KHR_draco_mesh_compression" }
 
         val baseColorFactor = floatArrayOf(1f, 1f, 1f, 1f)
+        // glTF 2.0 缺省 metallic=1 roughness=1
+        var metallicFactor = 1f
+        var roughnessFactor = 1f
+        var baseColorImage: GltfImage? = null
+        var requiresUv = false
         if (materials.isNotEmpty()) {
             val pbr = materials[0].obj("pbrMetallicRoughness")
             val f = pbr?.values("baseColorFactor") ?: emptyList()
@@ -72,6 +77,18 @@ internal object GltfGlbParser {
                 baseColorFactor[1] = f[1].asFloat(1f)
                 baseColorFactor[2] = f[2].asFloat(1f)
                 if (f.size >= 4) baseColorFactor[3] = f[3].asFloat(1f)
+            }
+            metallicFactor = pbr?.number("metallicFactor", 1f) ?: 1f
+            roughnessFactor = pbr?.number("roughnessFactor", 1f) ?: 1f
+            val texInfo = pbr?.obj("baseColorTexture")
+            if (texInfo != null) {
+                requiresUv = true
+                baseColorImage = decodeBaseColorTexture(
+                    texInfo = texInfo,
+                    root = root,
+                    bufferViews = bufferViews,
+                    bin = bin,
+                )
             }
         }
 
@@ -83,6 +100,7 @@ internal object GltfGlbParser {
         }
 
         val out = mutableListOf<GltfMesh>()
+        var hadAnyUv = false
         fun walk(nodeIndex: Int, parent: Mat4) {
             if (nodeIndex < 0 || nodeIndex >= nodes.size) return
             val node = nodes[nodeIndex]
@@ -103,6 +121,7 @@ internal object GltfGlbParser {
                     val uvs: FloatArray
                     val indices: IntArray
                     val hadNormals: Boolean
+                    var hadUv: Boolean
                     if (dracoExt != null) {
                         val decoded = decodeDracoPrimitive(dracoExt, bufferViews, bin)
                         val attrMap = dracoExt.obj("attributes")
@@ -111,8 +130,9 @@ internal object GltfGlbParser {
                         val nFromDraco = floatAttrFromDraco(decoded, attrMap, "NORMAL", 3)
                         hadNormals = nFromDraco != null
                         normals = nFromDraco ?: FloatArray(positions.size)
-                        uvs = floatAttrFromDraco(decoded, attrMap, "TEXCOORD_0", 2)
-                            ?: FloatArray(positions.size / 3 * 2)
+                        val uvFromDraco = floatAttrFromDraco(decoded, attrMap, "TEXCOORD_0", 2)
+                        hadUv = uvFromDraco != null
+                        uvs = uvFromDraco ?: FloatArray(positions.size / 3 * 2)
                         indices = if (decoded.indices.isNotEmpty()) {
                             decoded.indices
                         } else {
@@ -134,6 +154,7 @@ internal object GltfGlbParser {
                             FloatArray(positions.size)
                         }
                         val uvAcc = attrs.int("TEXCOORD_0", -1)
+                        hadUv = uvAcc >= 0
                         uvs = if (uvAcc >= 0) {
                             readFloat2Accessor(accessors, bufferViews, bin, uvAcc)
                         } else {
@@ -146,6 +167,7 @@ internal object GltfGlbParser {
                             IntArray(positions.size / 3) { it }
                         }
                     }
+                    if (hadUv) hadAnyUv = true
                     if (!hadNormals) {
                         computeFlatNormals(positions, indices, normals)
                     }
@@ -172,7 +194,57 @@ internal object GltfGlbParser {
             val hint = if (needsDraco) " (extensionsRequired includes KHR_draco_mesh_compression)" else ""
             throw GltfParseException("No mesh primitives found$hint")
         }
-        return GltfDocument(meshes = out, baseColorFactor = baseColorFactor, baseColorImage = null)
+        if (requiresUv && !hadAnyUv) {
+            throw GltfParseException("baseColorTexture present but no TEXCOORD_0 on meshes")
+        }
+        return GltfDocument(
+            meshes = out,
+            baseColorFactor = baseColorFactor,
+            baseColorImage = baseColorImage,
+            metallicFactor = metallicFactor,
+            roughnessFactor = roughnessFactor,
+        )
+    }
+
+    private fun decodeBaseColorTexture(
+        texInfo: GltfJson.Obj,
+        root: GltfJson.Obj,
+        bufferViews: List<GltfJson.Obj>,
+        bin: ByteArray,
+    ): GltfImage {
+        val texIndex = texInfo.int("index", -1)
+        val textures = root.arr("textures")
+        if (texIndex < 0 || texIndex >= textures.size) {
+            throw GltfParseException("baseColorTexture index OOB: $texIndex")
+        }
+        val source = textures[texIndex].int("source", -1)
+        val images = root.arr("images")
+        if (source < 0 || source >= images.size) {
+            throw GltfParseException("texture source OOB: $source")
+        }
+        val image = images[source]
+        val mime = image.str("mimeType", "")
+        val viewIndex = image.int("bufferView", -1)
+        if (viewIndex < 0 || viewIndex >= bufferViews.size) {
+            throw GltfParseException("image bufferView missing (uri-only images unsupported)")
+        }
+        if (mime.isBlank()) {
+            throw GltfParseException("image mimeType missing")
+        }
+        val view = bufferViews[viewIndex]
+        val offset = view.int("byteOffset", 0)
+        val length = view.int("byteLength", 0)
+        if (offset < 0 || length <= 0 || offset + length > bin.size) {
+            throw GltfParseException("image bufferView slice OOB")
+        }
+        val slice = bin.copyOfRange(offset, offset + length)
+        return try {
+            GltfImageDecoders.get().decode(mime, slice)
+        } catch (e: GltfParseException) {
+            throw e
+        } catch (t: Throwable) {
+            throw GltfParseException("image decode failed ($mime): ${t.message}", t)
+        }
     }
 
     private fun decodeDracoPrimitive(

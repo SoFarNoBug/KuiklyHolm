@@ -9,6 +9,10 @@ data class GltfDocument(
     val meshes: List<GltfMesh>,
     val baseColorFactor: FloatArray = floatArrayOf(1f, 1f, 1f, 1f),
     val baseColorImage: GltfImage? = null,
+    /** glTF 缺省 1；业务可 HolmModelContent.setMetallic 热覆盖。 */
+    val metallicFactor: Float = 1f,
+    /** glTF 缺省 1；业务可 HolmModelContent.setRoughness 热覆盖。 */
+    val roughnessFactor: Float = 1f,
 ) {
     companion object {
         /**

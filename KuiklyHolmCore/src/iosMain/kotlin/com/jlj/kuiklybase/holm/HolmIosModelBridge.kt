@@ -35,6 +35,8 @@ class HolmIosModelSnapshot(
     val colorG: Float,
     val colorB: Float,
     val colorA: Float,
+    val metallic: Float,
+    val roughness: Float,
     val yaw: Float,
     val pitch: Float,
     val orbitEnabled: Boolean,
@@ -110,6 +112,33 @@ object HolmIosModelBridge {
         session(sessionId)?.lightDirIntensity()
             ?: floatArrayOf(0f, 0.3f, 0.8f, 0.4f, 1f)
 
+    /** [0]=metallic [1]=roughness */
+    fun materialFactors(sessionId: Long): FloatArray =
+        session(sessionId)?.materialFactors() ?: floatArrayOf(0f, 1f)
+
+    /** 当前 Packed 的 baseColor 贴图（无则 null）。 */
+    fun baseColorImage(sessionId: Long): com.jlj.kuiklybase.holm.gltf.GltfImage? =
+        session(sessionId)?.baseColorImage()
+
+    fun useTexture(sessionId: Long): Boolean =
+        session(sessionId)?.useTexture() == true
+
+    /** ObjC GLES 用：[0]=width [1]=height；无贴图则 [0,0]。 */
+    fun baseColorSize(sessionId: Long): IntArray {
+        val img = baseColorImage(sessionId)
+        return if (useTexture(sessionId) && img != null) {
+            intArrayOf(img.width, img.height)
+        } else {
+            intArrayOf(0, 0)
+        }
+    }
+
+    /** ObjC GLES 用：RGBA8888；无贴图 null。 */
+    fun baseColorRgbaBytes(sessionId: Long): ByteArray? {
+        if (!useTexture(sessionId)) return null
+        return baseColorImage(sessionId)?.rgba
+    }
+
     private fun session(sessionId: Long): Session? {
         if (sessionId == 0L) return null
         return _sessions[sessionId]
@@ -172,7 +201,12 @@ object HolmIosModelBridge {
                 try {
                     val bytes = loadBytes(content)
                     val doc = GltfDocument.parse(bytes)
-                    val packed = HolmModelMeshUpload.pack(doc, content.solidColorRgba)
+                    val packed = HolmModelMeshUpload.pack(
+                        doc,
+                        content.solidColorRgba,
+                        content.metallicOverride,
+                        content.roughnessOverride,
+                    )
                     dispatch_async(dispatch_get_main_queue()) {
                         if (gen != _gen.value) return@dispatch_async
                         _packed = packed
@@ -288,8 +322,22 @@ object HolmIosModelBridge {
             )
         }
 
-        private fun snapshotFromPacked(packed: HolmModelMeshUpload.Packed): HolmIosModelSnapshot =
-            HolmIosModelSnapshot(
+        fun materialFactors(): FloatArray {
+            val packed = _packed
+            val metallic = _content?.metallicOverride ?: packed?.metallic ?: 0f
+            val roughness = _content?.roughnessOverride ?: packed?.roughness ?: 1f
+            return floatArrayOf(metallic.coerceIn(0f, 1f), roughness.coerceIn(0f, 1f))
+        }
+
+        fun baseColorImage(): com.jlj.kuiklybase.holm.gltf.GltfImage? =
+            _packed?.baseColorImage
+
+        fun useTexture(): Boolean = _packed?.useTexture == true
+
+        private fun snapshotFromPacked(packed: HolmModelMeshUpload.Packed): HolmIosModelSnapshot {
+            val metallic = _content?.metallicOverride ?: packed.metallic
+            val roughness = _content?.roughnessOverride ?: packed.roughness
+            return HolmIosModelSnapshot(
                 verts = packed.verts,
                 indices = packed.indices,
                 centerX = packed.center[0],
@@ -300,10 +348,13 @@ object HolmIosModelBridge {
                 colorG = packed.color[1],
                 colorB = packed.color[2],
                 colorA = packed.color[3],
+                metallic = metallic,
+                roughness = roughness,
                 yaw = _yaw,
                 pitch = _pitch,
                 orbitEnabled = _content?.orbitEnabled ?: true,
             )
+        }
 
         @OptIn(BetaInteropApi::class)
         private fun loadBytes(content: HolmModelContent): ByteArray {

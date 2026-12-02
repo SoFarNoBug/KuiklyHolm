@@ -54,31 +54,78 @@ GLuint CompileShader(GLenum type, const char *source)
 
 GLuint LinkProgram()
 {
+    // ADR 0021：pos+nrm+uv 交错 + baseColor 采样 + 简化 MR
     static const char *kVert = R"(#version 300 es
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_nrm;
+layout(location = 2) in vec2 a_uv;
 uniform mat4 u_mvp;
 out vec3 v_nrm;
+out vec3 v_pos;
+out vec2 v_uv;
 void main() {
   v_nrm = a_nrm;
+  v_pos = a_pos;
+  v_uv = a_uv;
   gl_Position = u_mvp * vec4(a_pos, 1.0);
 }
 )";
     static const char *kFrag = R"(#version 300 es
 precision mediump float;
 in vec3 v_nrm;
+in vec3 v_pos;
+in vec2 v_uv;
 uniform vec4 u_color;
 uniform vec3 u_lightDir;
 uniform int u_lit;
+uniform int u_useTex;
 uniform float u_lightIntensity;
+uniform float u_metallic;
+uniform float u_roughness;
+uniform vec3 u_eyePos;
+uniform sampler2D u_baseMap;
 out vec4 fragColor;
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+  return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
+}
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+  float a = roughness * roughness;
+  float a2 = a * a;
+  float NdotH = max(dot(N, H), 0.0);
+  float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+  return a2 / (3.14159265 * denom * denom);
+}
+float geometrySchlickGGX(float NdotV, float roughness) {
+  float r = roughness + 1.0;
+  float k = (r * r) / 8.0;
+  return NdotV / (NdotV * (1.0 - k) + k);
+}
 void main() {
-  if (u_lit == 0) {
-    fragColor = u_color;
-  } else {
-    float ndl = max(dot(normalize(v_nrm), normalize(u_lightDir)), 0.15);
-    fragColor = vec4(u_color.rgb * ndl * u_lightIntensity, u_color.a);
+  vec4 base = u_color;
+  if (u_useTex == 1) {
+    base = texture(u_baseMap, v_uv) * u_color;
   }
+  if (u_lit == 0) {
+    fragColor = base;
+    return;
+  }
+  vec3 N = normalize(v_nrm);
+  vec3 V = normalize(u_eyePos - v_pos);
+  vec3 L = normalize(-u_lightDir);
+  vec3 H = normalize(V + L);
+  float NdotL = max(dot(N, L), 0.0);
+  float metallic = clamp(u_metallic, 0.0, 1.0);
+  float roughness = clamp(u_roughness, 0.04, 1.0);
+  vec3 F0 = mix(vec3(0.04), base.rgb, metallic);
+  float NDF = distributionGGX(N, H, roughness);
+  float G = geometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
+            geometrySchlickGGX(NdotL, roughness);
+  vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+  vec3 specular = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
+  vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+  vec3 color = (kD * base.rgb / 3.14159265 + specular) * u_lightIntensity * NdotL;
+  color += base.rgb * 0.03;
+  fragColor = vec4(color, base.a);
 }
 )";
     GLuint vs = CompileShader(GL_VERTEX_SHADER, kVert);
@@ -210,8 +257,14 @@ bool EnsureProgram(HolmXcModelGl &gl)
     gl.uLightDir = glGetUniformLocation(gl.program, "u_lightDir");
     gl.uLit = glGetUniformLocation(gl.program, "u_lit");
     gl.uLightIntensity = glGetUniformLocation(gl.program, "u_lightIntensity");
+    gl.uMetallic = glGetUniformLocation(gl.program, "u_metallic");
+    gl.uRoughness = glGetUniformLocation(gl.program, "u_roughness");
+    gl.uEyePos = glGetUniformLocation(gl.program, "u_eyePos");
+    gl.uUseTex = glGetUniformLocation(gl.program, "u_useTex");
+    gl.uBaseMap = glGetUniformLocation(gl.program, "u_baseMap");
     gl.aPos = 0;
     gl.aNrm = 1;
+    gl.aUv = 2;
     return true;
 }
 
@@ -360,6 +413,11 @@ void HolmXcModelGlDestroy(HolmXcModelGl &gl)
             glDeleteBuffers(1, &gl.ibo);
             gl.ibo = 0;
         }
+        if (gl.texId != 0) {
+            glDeleteTextures(1, &gl.texId);
+            gl.texId = 0;
+        }
+        gl.useTex = false;
         if (gl.program != 0) {
             glDeleteProgram(gl.program);
             gl.program = 0;
@@ -424,7 +482,7 @@ void HolmXcModelGlSetMeshes(HolmXcModelGl &gl, const float *verts, int vertFloat
     if (gl.ibo == 0) {
         glGenBuffers(1, &gl.ibo);
     }
-    if (verts == nullptr || indices == nullptr || vertFloats < 6 || indexCount < 3) {
+    if (verts == nullptr || indices == nullptr || vertFloats < 8 || indexCount < 3) {
         gl.indexCount = 0;
         return;
     }
@@ -453,6 +511,45 @@ void HolmXcModelGlSetLit(HolmXcModelGl &gl, bool lit, float lx, float ly, float 
     gl.lightIntensity = intensity;
 }
 
+void HolmXcModelGlSetMaterial(HolmXcModelGl &gl, float metallic, float roughness)
+{
+    gl.metallic = metallic;
+    gl.roughness = roughness;
+}
+
+void HolmXcModelGlClearBaseColor(HolmXcModelGl &gl)
+{
+    if (!gl.ready || !MakeCurrent(gl)) {
+        gl.useTex = false;
+        return;
+    }
+    if (gl.texId != 0) {
+        glDeleteTextures(1, &gl.texId);
+        gl.texId = 0;
+    }
+    gl.useTex = false;
+}
+
+void HolmXcModelGlSetBaseColor(HolmXcModelGl &gl, const uint8_t *rgba, int32_t width, int32_t height)
+{
+    if (!gl.ready || !MakeCurrent(gl) || rgba == nullptr || width <= 0 || height <= 0) {
+        HolmXcModelGlClearBaseColor(gl);
+        return;
+    }
+    HolmXcModelGlClearBaseColor(gl);
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl.texId = tex;
+    gl.useTex = true;
+}
+
 void HolmXcModelGlDrawFrame(HolmXcModelGl &gl, float aspect)
 {
     if (!gl.ready || !MakeCurrent(gl) || gl.program == 0) {
@@ -474,18 +571,37 @@ void HolmXcModelGlDrawFrame(HolmXcModelGl &gl, float aspect)
     glUniform3f(gl.uLightDir, gl.lightX, gl.lightY, gl.lightZ);
     glUniform1i(gl.uLit, gl.lit ? 1 : 0);
     glUniform1f(gl.uLightIntensity, gl.lightIntensity);
+    glUniform1f(gl.uMetallic, gl.metallic);
+    glUniform1f(gl.uRoughness, gl.roughness);
+    glUniform1i(gl.uUseTex, (gl.useTex && gl.texId != 0) ? 1 : 0);
+    if (gl.useTex && gl.texId != 0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, gl.texId);
+        glUniform1i(gl.uBaseMap, 0);
+    }
+    float eyeDist = gl.radius * 3.2f;
+    float cy = std::cos(gl.pitch);
+    float eyeX = gl.centerX + eyeDist * cy * std::sin(gl.yaw);
+    float eyeY = gl.centerY + eyeDist * std::sin(gl.pitch);
+    float eyeZ = gl.centerZ + eyeDist * cy * std::cos(gl.yaw);
+    glUniform3f(gl.uEyePos, eyeX, eyeY, eyeZ);
 
+    const GLsizei stride = static_cast<GLsizei>(8 * sizeof(float));
     glBindBuffer(GL_ARRAY_BUFFER, gl.vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.ibo);
     glEnableVertexAttribArray(static_cast<GLuint>(gl.aPos));
-    glVertexAttribPointer(static_cast<GLuint>(gl.aPos), 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+    glVertexAttribPointer(static_cast<GLuint>(gl.aPos), 3, GL_FLOAT, GL_FALSE, stride,
                           reinterpret_cast<const void *>(0));
     glEnableVertexAttribArray(static_cast<GLuint>(gl.aNrm));
-    glVertexAttribPointer(static_cast<GLuint>(gl.aNrm), 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+    glVertexAttribPointer(static_cast<GLuint>(gl.aNrm), 3, GL_FLOAT, GL_FALSE, stride,
                           reinterpret_cast<const void *>(3 * sizeof(float)));
+    glEnableVertexAttribArray(static_cast<GLuint>(gl.aUv));
+    glVertexAttribPointer(static_cast<GLuint>(gl.aUv), 2, GL_FLOAT, GL_FALSE, stride,
+                          reinterpret_cast<const void *>(6 * sizeof(float)));
     glDrawElements(GL_TRIANGLES, gl.indexCount, GL_UNSIGNED_INT, nullptr);
     glDisableVertexAttribArray(static_cast<GLuint>(gl.aPos));
     glDisableVertexAttribArray(static_cast<GLuint>(gl.aNrm));
+    glDisableVertexAttribArray(static_cast<GLuint>(gl.aUv));
     eglSwapBuffers(gl.display, gl.surface);
 }
 

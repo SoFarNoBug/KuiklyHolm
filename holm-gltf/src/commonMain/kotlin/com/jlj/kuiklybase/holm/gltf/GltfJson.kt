@@ -49,6 +49,11 @@ internal object GltfJson {
             val v = map[key] ?: return default
             return v.asInt(default)
         }
+
+        fun number(key: String, default: Float): Float {
+            val v = map[key] ?: return default
+            return v.asFloat(default)
+        }
     }
 
     fun parseObject(text: String): Obj {

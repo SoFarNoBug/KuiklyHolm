@@ -157,6 +157,29 @@ object HolmWgpuOhosBridge {
         _lightDirScratch[1] = light[2]
         _lightDirScratch[2] = light[3]
         pass.setFrame(mvp, color, lit, _lightDirScratch)
+        val mr = HolmOhosModelBridge.materialFactors(sessionId)
+        pass.setMaterial(mr[0], mr[1])
+        val snap = HolmOhosModelBridge.currentPacked(sessionId)
+        if (snap != null) {
+            val eyeDist = snap.radius * 3.2f
+            val cy = kotlin.math.cos(snap.pitch.toDouble()).toFloat()
+            pass.setEye(
+                floatArrayOf(
+                    snap.centerX + eyeDist * cy * kotlin.math.sin(snap.yaw.toDouble()).toFloat(),
+                    snap.centerY + eyeDist * kotlin.math.sin(snap.pitch.toDouble()).toFloat(),
+                    snap.centerZ + eyeDist * cy * kotlin.math.cos(snap.yaw.toDouble()).toFloat(),
+                ),
+            )
+        }
+        if (lit) {
+            pass.setLights(
+                floatArrayOf(_lightDirScratch[0], _lightDirScratch[1], _lightDirScratch[2]),
+                floatArrayOf(1f, 1f, 1f),
+                floatArrayOf(light[4]),
+            )
+        } else {
+            pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
+        }
         pass.setPlaying(playing)
         return pass.tick(dtSecs)
     }
@@ -165,10 +188,22 @@ object HolmWgpuOhosBridge {
         val snap = HolmOhosModelBridge.consumeSnapshot(sessionId)
             ?: HolmOhosModelBridge.currentPacked(sessionId)
             ?: return false
-        val ok = setMeshesModel(handle, snap.verts, snap.indices)
+        val pass = _models[handle]
+        if (pass == null) {
+            HolmOhosModelBridge.requeueSnapshot(sessionId, snap)
+            return false
+        }
+        val ok = pass.setMeshes(snap.verts, snap.indices)
         if (!ok) {
             HolmOhosModelBridge.requeueSnapshot(sessionId, snap)
+            return false
         }
-        return ok
+        val img = HolmOhosModelBridge.baseColorImage(sessionId)
+        if (HolmOhosModelBridge.useTexture(sessionId) && img != null) {
+            pass.setBaseColorRgba(img.rgba, img.width, img.height)
+        } else {
+            pass.clearBaseColor()
+        }
+        return true
     }
 }

@@ -1,6 +1,7 @@
 package com.jlj.kuiklybase.holm
 
 import com.jlj.kuiklybase.holm.gltf.GltfDocument
+import com.jlj.kuiklybase.holm.gltf.GltfImage
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -10,25 +11,42 @@ import kotlin.math.tan
 /**
  * @CreateDate: 2026/11/18
  * @Author: jlj
- * @Description: glTF → 交错顶点/索引 + orbit MVP（GL/wgpu Model 共用；无 Android Matrix 依赖）。
+ * @Description: glTF → 交错顶点(pos+nrm+uv)/索引 + orbit MVP（ADR 0021 含 UV）。
  */
 internal object HolmModelMeshUpload {
+    /** 每顶点 8 float：pos3 + nrm3 + uv2 */
+    const val FLOATS_PER_VERT: Int = 8
+    const val STRIDE_BYTES: Int = FLOATS_PER_VERT * 4
+
     data class Packed(
         val verts: FloatArray,
         val indices: IntArray,
         val center: FloatArray,
         val radius: Float,
         val color: FloatArray,
+        val baseColorImage: GltfImage?,
+        val metallic: Float,
+        val roughness: Float,
+        val useTexture: Boolean,
     )
 
-    fun pack(doc: GltfDocument, colorOverride: FloatArray?): Packed {
+    /**
+     * @param colorOverride 业务 solidColor；非 null 时盖掉贴图与 factor（ADR 0021）。
+     * @param metallicOverride / roughnessOverride null=用文档值。
+     */
+    fun pack(
+        doc: GltfDocument,
+        colorOverride: FloatArray?,
+        metallicOverride: Float? = null,
+        roughnessOverride: Float? = null,
+    ): Packed {
         var vertCount = 0
         var indexCount = 0
         for (m in doc.meshes) {
             vertCount += m.positions.size / 3
             indexCount += m.indices.size
         }
-        val verts = FloatArray(vertCount * 6)
+        val verts = FloatArray(vertCount * FLOATS_PER_VERT)
         val indices = IntArray(indexCount)
         var vo = 0
         var io = 0
@@ -51,6 +69,8 @@ internal object HolmModelMeshUpload {
                 verts[vo++] = m.normals.getOrElse(i * 3) { 0f }
                 verts[vo++] = m.normals.getOrElse(i * 3 + 1) { 1f }
                 verts[vo++] = m.normals.getOrElse(i * 3 + 2) { 0f }
+                verts[vo++] = m.uvs.getOrElse(i * 2) { 0f }
+                verts[vo++] = m.uvs.getOrElse(i * 2 + 1) { 0f }
                 if (x < minX) minX = x
                 if (y < minY) minY = y
                 if (z < minZ) minZ = z
@@ -70,10 +90,29 @@ internal object HolmModelMeshUpload {
         )
         val radius = max(maxX - minX, max(maxY - minY, maxZ - minZ)).coerceAtLeast(0.001f) * 0.6f
         val factor = doc.baseColorFactor
-        val color = colorOverride?.copyOf(4)
-            ?: floatArrayOf(factor[0], factor[1], factor[2], factor.getOrElse(3) { 1f })
-        return Packed(verts, indices, center, radius, color)
+        val solid = colorOverride != null && colorOverride.size >= 4
+        val color = if (solid) {
+            colorOverride!!.copyOf(4)
+        } else {
+            floatArrayOf(factor[0], factor[1], factor[2], factor.getOrElse(3) { 1f })
+        }
+        val image = if (solid) null else doc.baseColorImage
+        return Packed(
+            verts = verts,
+            indices = indices,
+            center = center,
+            radius = radius,
+            color = color,
+            baseColorImage = image,
+            metallic = (metallicOverride ?: doc.metallicFactor).coerceIn(0f, 1f),
+            roughness = (roughnessOverride ?: doc.roughnessFactor).coerceIn(0f, 1f),
+            useTexture = image != null,
+        )
     }
+
+    /** 兼容旧调用：无 MR 覆盖。 */
+    fun pack(doc: GltfDocument, colorOverride: FloatArray?): Packed =
+        pack(doc, colorOverride, null, null)
 
     fun mvp(
         out: FloatArray,
@@ -112,17 +151,17 @@ internal object HolmModelMeshUpload {
         var fx = centerX - eyeX
         var fy = centerY - eyeY
         var fz = centerZ - eyeZ
-        val rlf = 1f / kotlin.math.sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-8f)
-        fx *= rlf
-        fy *= rlf
-        fz *= rlf
+        val fl = kotlin.math.sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-6f)
+        fx /= fl
+        fy /= fl
+        fz /= fl
         var sx = fy * upZ - fz * upY
         var sy = fz * upX - fx * upZ
         var sz = fx * upY - fy * upX
-        val rls = 1f / kotlin.math.sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-8f)
-        sx *= rls
-        sy *= rls
-        sz *= rls
+        val sl = kotlin.math.sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-6f)
+        sx /= sl
+        sy /= sl
+        sz /= sl
         val ux = sy * fz - sz * fy
         val uy = sz * fx - sx * fz
         val uz = sx * fy - sy * fx
@@ -144,15 +183,8 @@ internal object HolmModelMeshUpload {
         rm[15] = 1f
     }
 
-    private fun perspectiveM(
-        m: FloatArray,
-        fovyDeg: Float,
-        aspect: Float,
-        zNear: Float,
-        zFar: Float,
-    ) {
-        val f = 1f / tan((fovyDeg * (PI / 180.0) / 2.0)).toFloat()
-        val rangeInv = 1f / (zNear - zFar)
+    private fun perspectiveM(m: FloatArray, fovy: Float, aspect: Float, zNear: Float, zFar: Float) {
+        val f = 1f / tan(fovy * (PI.toFloat() / 180f) / 2f)
         m[0] = f / aspect
         m[1] = 0f
         m[2] = 0f
@@ -163,22 +195,22 @@ internal object HolmModelMeshUpload {
         m[7] = 0f
         m[8] = 0f
         m[9] = 0f
-        m[10] = (zFar + zNear) * rangeInv
+        m[10] = (zFar + zNear) / (zNear - zFar)
         m[11] = -1f
         m[12] = 0f
         m[13] = 0f
-        m[14] = 2f * zFar * zNear * rangeInv
+        m[14] = (2f * zFar * zNear) / (zNear - zFar)
         m[15] = 0f
     }
 
-    private fun multiplyMM(result: FloatArray, lhs: FloatArray, rhs: FloatArray) {
-        for (c in 0 until 4) {
-            for (r in 0 until 4) {
-                result[c * 4 + r] =
-                    lhs[r] * rhs[c * 4] +
-                        lhs[4 + r] * rhs[c * 4 + 1] +
-                        lhs[8 + r] * rhs[c * 4 + 2] +
-                        lhs[12 + r] * rhs[c * 4 + 3]
+    private fun multiplyMM(r: FloatArray, lhs: FloatArray, rhs: FloatArray) {
+        for (c in 0..3) {
+            for (row in 0..3) {
+                r[c * 4 + row] =
+                    lhs[row] * rhs[c * 4] +
+                    lhs[4 + row] * rhs[c * 4 + 1] +
+                    lhs[8 + row] * rhs[c * 4 + 2] +
+                    lhs[12 + row] * rhs[c * 4 + 3]
             }
         }
     }

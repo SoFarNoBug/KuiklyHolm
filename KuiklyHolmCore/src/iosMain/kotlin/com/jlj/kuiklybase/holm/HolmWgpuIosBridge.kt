@@ -168,6 +168,26 @@ object HolmWgpuIosBridge {
             floatArrayOf(snap.colorR, snap.colorG, snap.colorB, snap.colorA)
         }
         pass.setFrame(mvp, color, lit, floatArrayOf(light[1], light[2], light[3]))
+        val mr = HolmIosModelBridge.materialFactors(sessionId)
+        pass.setMaterial(mr[0], mr[1])
+        val eyeDist = snap.radius * 3.2f
+        val cy = kotlin.math.cos(snap.pitch.toDouble()).toFloat()
+        pass.setEye(
+            floatArrayOf(
+                snap.centerX + eyeDist * cy * kotlin.math.sin(snap.yaw.toDouble()).toFloat(),
+                snap.centerY + eyeDist * kotlin.math.sin(snap.pitch.toDouble()).toFloat(),
+                snap.centerZ + eyeDist * cy * kotlin.math.cos(snap.yaw.toDouble()).toFloat(),
+            ),
+        )
+        if (lit) {
+            pass.setLights(
+                floatArrayOf(light[1], light[2], light[3]),
+                floatArrayOf(1f, 1f, 1f),
+                floatArrayOf(light[4]),
+            )
+        } else {
+            pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
+        }
         pass.setPlaying(playing)
         return pass.tick(dtSecs)
     }
@@ -176,6 +196,15 @@ object HolmWgpuIosBridge {
         val snap = HolmIosModelBridge.consumeSnapshot(sessionId)
             ?: HolmIosModelBridge.currentPacked(sessionId)
             ?: return false
-        return setMeshesModel(handle, snap.verts, snap.indices)
+        val pass = _models[handle] ?: return false
+        val ok = pass.setMeshes(snap.verts, snap.indices)
+        if (!ok) return false
+        val img = HolmIosModelBridge.baseColorImage(sessionId)
+        if (HolmIosModelBridge.useTexture(sessionId) && img != null) {
+            pass.setBaseColorRgba(img.rgba, img.width, img.height)
+        } else {
+            pass.clearBaseColor()
+        }
+        return true
     }
 }

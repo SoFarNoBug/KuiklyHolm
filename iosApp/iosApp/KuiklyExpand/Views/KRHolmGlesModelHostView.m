@@ -30,8 +30,14 @@ typedef struct {
 @property (nonatomic, assign) GLint uLightDir;
 @property (nonatomic, assign) GLint uLit;
 @property (nonatomic, assign) GLint uLightIntensity;
+@property (nonatomic, assign) GLint uMetallic;
+@property (nonatomic, assign) GLint uRoughness;
+@property (nonatomic, assign) GLint uEyePos;
+@property (nonatomic, assign) GLint uUseTex;
+@property (nonatomic, assign) GLint uBaseMap;
 @property (nonatomic, assign) GLint aPos;
 @property (nonatomic, assign) GLint aNrm;
+@property (nonatomic, assign) GLint aUv;
 @property (nonatomic, assign) GLint viewW;
 @property (nonatomic, assign) GLint viewH;
 @property (nonatomic, assign) CGFloat renderScale;
@@ -47,6 +53,10 @@ typedef struct {
 @property (nonatomic, assign) float lightY;
 @property (nonatomic, assign) float lightZ;
 @property (nonatomic, assign) float lightIntensity;
+@property (nonatomic, assign) float metallic;
+@property (nonatomic, assign) float roughness;
+@property (nonatomic, assign) BOOL useTex;
+@property (nonatomic, assign) GLuint texId;
 @property (nonatomic, assign) float centerX;
 @property (nonatomic, assign) float centerY;
 @property (nonatomic, assign) float centerZ;
@@ -90,6 +100,10 @@ typedef struct {
         _lightY = 0.8f;
         _lightZ = 0.4f;
         _lightIntensity = 1.f;
+        _metallic = 0.f;
+        _roughness = 1.f;
+        _useTex = NO;
+        _texId = 0;
         _radius = 1.f;
         self.opaque = YES;
         self.contentScaleFactor = _renderScale;
@@ -156,8 +170,14 @@ typedef struct {
     _uLightDir = glGetUniformLocation(_program, "u_lightDir");
     _uLit = glGetUniformLocation(_program, "u_lit");
     _uLightIntensity = glGetUniformLocation(_program, "u_lightIntensity");
+    _uMetallic = glGetUniformLocation(_program, "u_metallic");
+    _uRoughness = glGetUniformLocation(_program, "u_roughness");
+    _uEyePos = glGetUniformLocation(_program, "u_eyePos");
+    _uUseTex = glGetUniformLocation(_program, "u_useTex");
+    _uBaseMap = glGetUniformLocation(_program, "u_baseMap");
     _aPos = glGetAttribLocation(_program, "a_pos");
     _aNrm = glGetAttribLocation(_program, "a_nrm");
+    _aUv = glGetAttribLocation(_program, "a_uv");
     [self holm_resizeBuffersIfNeeded];
     return YES;
 }
@@ -166,6 +186,7 @@ typedef struct {
     if (_glContext) {
         [EAGLContext setCurrentContext:_glContext];
         [self holm_clearMesh];
+        [self holm_clearBaseColor];
         if (_program) {
             glDeleteProgram(_program);
             _program = 0;
@@ -261,6 +282,45 @@ typedef struct {
     _lightIntensity = fmaxf(0.f, intensity);
 }
 
+- (void)holm_setMaterialMetallic:(float)metallic roughness:(float)roughness {
+    _metallic = fminf(1.f, fmaxf(0.f, metallic));
+    _roughness = fminf(1.f, fmaxf(0.f, roughness));
+}
+
+- (void)holm_clearBaseColor {
+    if (_glContext) {
+        [EAGLContext setCurrentContext:_glContext];
+    }
+    if (_texId != 0) {
+        GLuint t = _texId;
+        glDeleteTextures(1, &t);
+        _texId = 0;
+    }
+    _useTex = NO;
+}
+
+- (void)holm_setBaseColorRgba:(const uint8_t *)rgba
+                        width:(int32_t)width
+                       height:(int32_t)height {
+    if (!_glContext || rgba == NULL || width <= 0 || height <= 0) {
+        [self holm_clearBaseColor];
+        return;
+    }
+    [EAGLContext setCurrentContext:_glContext];
+    [self holm_clearBaseColor];
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    _texId = tex;
+    _useTex = YES;
+}
+
 - (void)holm_clearMesh {
     if (_glContext) {
         [EAGLContext setCurrentContext:_glContext];
@@ -290,6 +350,8 @@ typedef struct {
     _colorG = snapshot.colorG;
     _colorB = snapshot.colorB;
     _colorA = snapshot.colorA;
+    _metallic = snapshot.metallic;
+    _roughness = snapshot.roughness;
     _yaw = snapshot.yaw;
     _pitch = snapshot.pitch;
     _orbitEnabled = snapshot.orbitEnabled;
@@ -356,6 +418,20 @@ typedef struct {
     glUniformMatrix4fv(_uMvp, 1, GL_FALSE, mvp);
     glUniform4f(_uColor, _colorR, _colorG, _colorB, _colorA);
     glUniform1i(_uLit, _lit ? 1 : 0);
+    glUniform1f(_uMetallic, _metallic);
+    glUniform1f(_uRoughness, _roughness);
+    glUniform1i(_uUseTex, (_useTex && _texId != 0) ? 1 : 0);
+    if (_useTex && _texId != 0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, _texId);
+        glUniform1i(_uBaseMap, 0);
+    }
+    float eyeDist = _radius * 3.2f;
+    float cy = cosf(_pitch);
+    float eyeX = _centerX + eyeDist * cy * sinf(_yaw);
+    float eyeY = _centerY + eyeDist * sinf(_pitch);
+    float eyeZ = _centerZ + eyeDist * cy * cosf(_yaw);
+    glUniform3f(_uEyePos, eyeX, eyeY, eyeZ);
     if (_lit) {
         float len = sqrtf(_lightX * _lightX + _lightY * _lightY + _lightZ * _lightZ);
         if (len < 1e-5f) {
@@ -371,9 +447,11 @@ typedef struct {
         KRHolmGpuMesh m = _meshes[i];
         glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
         glEnableVertexAttribArray((GLuint)_aPos);
-        glVertexAttribPointer((GLuint)_aPos, 3, GL_FLOAT, GL_FALSE, 24, (const void *)0);
+        glVertexAttribPointer((GLuint)_aPos, 3, GL_FLOAT, GL_FALSE, 32, (const void *)0);
         glEnableVertexAttribArray((GLuint)_aNrm);
-        glVertexAttribPointer((GLuint)_aNrm, 3, GL_FLOAT, GL_FALSE, 24, (const void *)12);
+        glVertexAttribPointer((GLuint)_aNrm, 3, GL_FLOAT, GL_FALSE, 32, (const void *)12);
+        glEnableVertexAttribArray((GLuint)_aUv);
+        glVertexAttribPointer((GLuint)_aUv, 2, GL_FLOAT, GL_FALSE, 32, (const void *)24);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
         glDrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, (const void *)0);
     }
@@ -452,28 +530,60 @@ typedef struct {
 }
 
 - (GLuint)holm_linkProgram {
+    // ADR 0021：pos+nrm+uv + baseColor 采样 + 简化 MR
     const char *vsSrc =
         "attribute vec3 a_pos;\n"
         "attribute vec3 a_nrm;\n"
+        "attribute vec2 a_uv;\n"
         "uniform mat4 u_mvp;\n"
         "varying vec3 v_nrm;\n"
+        "varying vec3 v_pos;\n"
+        "varying vec2 v_uv;\n"
         "void main(){\n"
         "  v_nrm=a_nrm;\n"
+        "  v_pos=a_pos;\n"
+        "  v_uv=a_uv;\n"
         "  gl_Position=u_mvp*vec4(a_pos,1.0);\n"
         "}\n";
     const char *fsSrc =
         "precision mediump float;\n"
         "varying vec3 v_nrm;\n"
+        "varying vec3 v_pos;\n"
+        "varying vec2 v_uv;\n"
         "uniform vec4 u_color;\n"
         "uniform vec3 u_lightDir;\n"
         "uniform int u_lit;\n"
+        "uniform int u_useTex;\n"
         "uniform float u_lightIntensity;\n"
+        "uniform float u_metallic;\n"
+        "uniform float u_roughness;\n"
+        "uniform vec3 u_eyePos;\n"
+        "uniform sampler2D u_baseMap;\n"
         "void main(){\n"
-        "  if(u_lit==0){ gl_FragColor=u_color; }\n"
-        "  else {\n"
-        "    float ndl=max(dot(normalize(v_nrm),normalize(u_lightDir)),0.15);\n"
-        "    gl_FragColor=vec4(u_color.rgb*ndl*u_lightIntensity,u_color.a);\n"
-        "  }\n"
+        "  vec4 base=u_color;\n"
+        "  if(u_useTex==1){ base=texture2D(u_baseMap,v_uv)*u_color; }\n"
+        "  if(u_lit==0){ gl_FragColor=base; return; }\n"
+        "  vec3 N=normalize(v_nrm);\n"
+        "  vec3 V=normalize(u_eyePos-v_pos);\n"
+        "  vec3 L=normalize(-u_lightDir);\n"
+        "  vec3 H=normalize(V+L);\n"
+        "  float NdotL=max(dot(N,L),0.0);\n"
+        "  float metallic=clamp(u_metallic,0.0,1.0);\n"
+        "  float roughness=clamp(u_roughness,0.04,1.0);\n"
+        "  vec3 F0=mix(vec3(0.04),base.rgb,metallic);\n"
+        "  float a=roughness*roughness; float a2=a*a;\n"
+        "  float NdotH=max(dot(N,H),0.0);\n"
+        "  float denom=(NdotH*NdotH*(a2-1.0)+1.0);\n"
+        "  float NDF=a2/(3.14159265*denom*denom);\n"
+        "  float r=roughness+1.0; float k=(r*r)/8.0;\n"
+        "  float NdotV=max(dot(N,V),0.0);\n"
+        "  float G=(NdotV/(NdotV*(1.0-k)+k))*(NdotL/(NdotL*(1.0-k)+k));\n"
+        "  vec3 F=F0+(1.0-F0)*pow(1.0-max(dot(H,V),0.0),5.0);\n"
+        "  vec3 specular=(NDF*G*F)/max(4.0*NdotV*NdotL,0.001);\n"
+        "  vec3 kD=(1.0-F)*(1.0-metallic);\n"
+        "  vec3 color=(kD*base.rgb/3.14159265+specular)*u_lightIntensity*NdotL;\n"
+        "  color+=base.rgb*0.03;\n"
+        "  gl_FragColor=vec4(color,base.a);\n"
         "}\n";
     GLuint vs = [self holm_compile:GL_VERTEX_SHADER src:vsSrc];
     GLuint fs = [self holm_compile:GL_FRAGMENT_SHADER src:fsSrc];

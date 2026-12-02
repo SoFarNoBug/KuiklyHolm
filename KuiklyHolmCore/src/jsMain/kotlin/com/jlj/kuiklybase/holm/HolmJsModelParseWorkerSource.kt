@@ -37,7 +37,13 @@ self.onmessage = function (ev) {
           indices: m.indices
         });
       }
-      self.postMessage({ ok: true, baseColor: doc.baseColor, meshes: meshes }, transfer);
+      self.postMessage({
+        ok: true,
+        baseColor: doc.baseColor,
+        metallicFactor: doc.metallicFactor,
+        roughnessFactor: doc.roughnessFactor,
+        meshes: meshes
+      }, transfer);
     } catch (e) {
       self.postMessage({ ok: false, err: (e && e.message) ? e.message : String(e) });
     }
@@ -122,11 +128,19 @@ function assemble(root, bin) {
   var scenes = root.scenes || [];
   var materials = root.materials || [];
   var baseColor = [1, 1, 1, 1];
+  var metallicFactor = 1;
+  var roughnessFactor = 1;
   if (materials.length > 0) {
     var pbr = materials[0].pbrMetallicRoughness || {};
     var f = pbr.baseColorFactor;
     if (f && f.length >= 3) {
       baseColor = [f[0], f[1], f[2], f.length >= 4 ? f[3] : 1];
+    }
+    if (typeof pbr.metallicFactor === 'number') metallicFactor = pbr.metallicFactor;
+    if (typeof pbr.roughnessFactor === 'number') roughnessFactor = pbr.roughnessFactor;
+    // ADR 0021：贴图须主线程 GltfImageDecoder；Worker 有 baseColorTexture 则 fail → 回退主线程 parse
+    if (pbr.baseColorTexture) {
+      throw new Error('baseColorTexture requires main-thread decode');
     }
   }
   var sceneIndex = typeof root.scene === 'number' ? root.scene : 0;
@@ -143,7 +157,12 @@ function assemble(root, bin) {
     walk(rootNodes[r], identity, nodes, meshesJson, accessors, bufferViews, bin, out);
   }
   if (out.length === 0) throw new Error('No mesh primitives found');
-  return { meshes: out, baseColor: baseColor };
+  return {
+    meshes: out,
+    baseColor: baseColor,
+    metallicFactor: metallicFactor,
+    roughnessFactor: roughnessFactor
+  };
 }
 
 function walk(nodeIndex, parent, nodes, meshesJson, accessors, bufferViews, bin, out) {

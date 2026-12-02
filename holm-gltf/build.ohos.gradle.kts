@@ -12,7 +12,13 @@ kotlin {
         }
     }
 
-    ohosArm64()
+    ohosArm64 {
+        val main by compilations.getting
+        val ohosImage by main.cinterops.creating {
+            defFile(project.file("src/ohosArm64Main/cinterop/ohosImage.def"))
+            includeDirs(project.file("src/ohosArm64Main/cinterop/include"))
+        }
+    }
 
     sourceSets {
         val commonMain by getting {

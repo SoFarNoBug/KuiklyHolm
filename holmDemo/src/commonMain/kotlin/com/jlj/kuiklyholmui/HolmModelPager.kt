@@ -92,6 +92,8 @@ private fun HolmModelScreen() {
     var lightAzimuth by remember { mutableStateOf(DEFAULT_LIGHT_AZIMUTH) }
     var lightElevation by remember { mutableStateOf(DEFAULT_LIGHT_ELEVATION) }
     var lightIntensity by remember { mutableStateOf(DEFAULT_LIGHT_INTENSITY) }
+    var metallic by remember { mutableStateOf(0.1f) }
+    var roughness by remember { mutableStateOf(0.6f) }
 
     // H5 双包无共享 Registry：灯光须进 Content 再过 NVI bridge（勿只 setLights 变异）
     val model = remember(
@@ -100,6 +102,8 @@ private fun HolmModelScreen() {
         lightAzimuth,
         lightElevation,
         lightIntensity,
+        metallic,
+        roughness,
     ) {
         HolmModelContent.fromAssets(
             path = asset.path,
@@ -110,7 +114,10 @@ private fun HolmModelScreen() {
                 intensity = lightIntensity,
             ),
             orbitEnabled = true,
-        )
+        ).also {
+            it.setMetallic(metallic)
+            it.setRoughness(roughness)
+        }
     }
 
     Column(
@@ -247,6 +254,30 @@ private fun HolmModelScreen() {
                     },
                     onValueChange = { lightIntensity = it },
                 )
+                DemoDpSlider(
+                    label = "金属度",
+                    value = metallic,
+                    valueRange = 0f..1f,
+                    snapToInt = false,
+                    steps = 20,
+                    formatValue = { v ->
+                        val tenths = (v * 10f).roundToInt() / 10f
+                        "$tenths"
+                    },
+                    onValueChange = { metallic = it },
+                )
+                DemoDpSlider(
+                    label = "粗糙度",
+                    value = roughness,
+                    valueRange = 0f..1f,
+                    snapToInt = false,
+                    steps = 20,
+                    formatValue = { v ->
+                        val tenths = (v * 10f).roundToInt() / 10f
+                        "$tenths"
+                    },
+                    onValueChange = { roughness = it },
+                )
             }
         }
         Spacer(modifier = Modifier.height(12.dp))
@@ -279,7 +310,7 @@ private fun HolmModelScreen() {
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "四端双轨 Present（ADR 0018/19/20）；H5 gl=webgl-model / wgpu=ModelPass。${asset.note}。详见 assets/models/ATTRIBUTION.md",
+            text = "ADR 0021 贴图+MR；四端双轨 Present。Duck 有 PNG baseColor。${asset.note}。见 ATTRIBUTION.md",
             fontSize = 11.sp,
             color = DemoTheme.TextSecondary,
         )

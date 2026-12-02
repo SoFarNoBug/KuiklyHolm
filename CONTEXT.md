@@ -27,12 +27,20 @@ _Avoid_：Session（易与旧 Runtime Session 混）；在 Surface 上并列 fra
 _Avoid_：在 ShaderContent 上假装有真透视相机
 
 **HolmModelContent**：
-最小 glTF/glb 英雄模型内容；真相机、可选轨道手势、业务可配灯/材质覆盖。
-_Avoid_：游戏场景图；Filament；库内默认自转；http 加载
+最小 glTF/glb 英雄模型内容；真相机、可选轨道手势、业务可配灯/材质覆盖（含 metallic/roughness 热覆盖；ADR 0021）。
+_Avoid_：游戏场景图；Filament；库内默认自转；http 加载；把完整离线 PBR 写成产品完成态
 
 **holm-gltf**：
-可选 Kotlin 模块：CPU 侧解析 glb → 网格/材质数据；不引则无模型能力。对 `KHR_draco` **硬依赖** `kmp-draco`（ADR 0017）。
-_Avoid_：把解析放进 kmp-wgpu-native；强制进 umbrella 必选依赖；在解析层静默吞掉 Draco 失败
+可选 Kotlin 模块：CPU 侧解析 glb → 网格/材质数据；不引则无模型能力。对 `KHR_draco` **硬依赖** `kmp-draco`（ADR 0017）。baseColor 贴图经 **GltfImageDecoder** 解成 RGBA（ADR 0021）。
+_Avoid_：把解析放进 kmp-wgpu-native；强制进 umbrella 必选依赖；在解析层静默吞掉 Draco/贴图失败
+
+**GltfImageDecoder**：
+`holm-gltf` 内「压缩图字节 + mime → `GltfImage` RGBA」可替换钩子；默认各端系统解码（PNG/JPEG）；`GltfImageDecoders.setDefault` 全局替换。
+_Avoid_：HolmProviders；把解码塞进 Present / ModelPass；本波承诺 WebP 等扩展 mime
+
+**Present（Model）**：
+把已展开的网格/贴图像素/灯与 MR 因子画到岛上的 GLES 或 wgpu ModelPass 路径；不懂 glTF/PNG。
+_Avoid_：在 Present 里解析 glb 或解压缩贴图
 
 **kmp-draco**：
 与 Holm/Kuikly/glTF 无关的 Draco **比特流 → 分属性数组**原语（独立仓 `~/Studio/kmp/kmp-draco`；Maven `io.github.sofarnobug:kmp-draco`）。
@@ -114,6 +122,7 @@ _Avoid_：`LITE_PENDING` 冒充完成；用 GLES 冒充 wgpu；另挂第二 XCom
 | kmp-wgpu 独立仓 | [`docs/adr/0015-kmp-wgpu-independent-repo.md`](docs/adr/0015-kmp-wgpu-independent-repo.md) |
 | Content + 最小 glTF | [`docs/adr/0016-holm-content-and-minimal-gltf.md`](docs/adr/0016-holm-content-and-minimal-gltf.md) |
 | kmp-draco + KHR_draco | [`docs/adr/0017-kmp-draco-under-holm-gltf.md`](docs/adr/0017-kmp-draco-under-holm-gltf.md) |
+| Model 贴图 + MR | [`docs/adr/0021-model-basecolor-texture-and-mr.md`](docs/adr/0021-model-basecolor-texture-and-mr.md) |
 | iOS renderer-wgpu | [`docs/adr/0009-ios-runtime-cametallayer-objc-session.md`](docs/adr/0009-ios-runtime-cametallayer-objc-session.md) |
 | 鸿蒙 renderer-wgpu | [`docs/adr/0010-ohos-runtime-xcomponent-session.md`](docs/adr/0010-ohos-runtime-xcomponent-session.md) |
 | 鸿蒙 renderer-gl | [`docs/adr/0011-ohos-lite-egl-xcomponent.md`](docs/adr/0011-ohos-lite-egl-xcomponent.md) |
@@ -144,3 +153,4 @@ _Avoid_：`LITE_PENDING` 冒充完成；用 GLES 冒充 wgpu；另挂第二 XCom
 - **Model Content**：ADR 0016 — `HolmContent` 契约；自研最小 glTF；关 O3（非 Filament）
 - **Model 真画**：Android + iOS + Ohos + H5 双轨（ADR 0018/0019/0020）；H5 gl=`webgl-model`，wgpu=ModelPass（无 WebGPU → `BLOCKED`）
 - **Draco**：ADR 0017 — `holm-gltf` 硬依赖独立仓 `kmp-draco`（Rust `draco-core`；M1 iOS/Ohos/Wasm）；Tokyo / `KHR_draco` 已接线；文档见 `~/Studio/kmp/kmp-draco`
+- **Model 贴图 + MR**：ADR 0021 — baseColor 贴图 + metallic/roughness 因子；`GltfImageDecoder` 可替换；lit 最多 8 灯 glTF-like BRDF；`albedoOverrideUri` 未接线

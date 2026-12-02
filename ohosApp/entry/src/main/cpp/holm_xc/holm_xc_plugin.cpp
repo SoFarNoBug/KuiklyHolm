@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #undef LOG_DOMAIN
@@ -308,6 +309,10 @@ void DestroyLite(HolmXcIsland &island)
 
 void DestroyModelGpu(HolmXcIsland &island)
 {
+    // OnFrame 可能已放锁做 Tokyo 级上传；自旋等其结束（其会先清 flag 再抢锁）。
+    while (__atomic_load_n(&island.modelHeavyWork, __ATOMIC_ACQUIRE)) {
+        std::this_thread::yield();
+    }
     if (island.modelHandle != 0) {
         if (EnsureBridgeResolved() && Bridge().destroyModel != nullptr) {
             Bridge().destroyModel(static_cast<int64_t>(island.modelHandle));
@@ -358,23 +363,11 @@ void TeardownAllGpu(HolmXcIsland &island)
 void GetSurfaceSize(HolmXcIsland &island, void *window, uint32_t &outW, uint32_t &outH);
 void EnsureFrameRegistered(HolmXcIsland &island);
 
-/** 仅在 Kotlin pending snapshot 存在时上传（peek 无 pending → 早退）。orbit 由触摸直写 modelGl。 */
-void PullModelMeshToGles(HolmXcIsland &island)
-{
-    if (!EnsureBridgeResolved() || Bridge().modelPeekMesh == nullptr || Bridge().modelCopyMesh == nullptr) {
-        return;
-    }
-    if (!island.modelGl.ready || island.modelSessionId == 0) {
-        return;
-    }
-    int32_t vertFloats = 0;
-    int32_t indexCount = 0;
-    Bridge().modelPeekMesh(island.modelSessionId, &vertFloats, &indexCount);
-    if (vertFloats < 6 || indexCount < 3) {
-        return;
-    }
-    std::vector<float> verts(static_cast<size_t>(vertFloats));
-    std::vector<int32_t> indices(static_cast<size_t>(indexCount));
+/** CPU 侧 mesh/贴图快照；Bridge 拷贝须持 HolmXcMutex，GL 上传可放锁。 */
+struct ModelMeshCpuPayload {
+    std::vector<float> verts;
+    std::vector<int32_t> indices;
+    std::vector<uint8_t> rgba;
     int32_t outV = 0;
     int32_t outI = 0;
     float center3[3] = {0, 0, 0};
@@ -382,19 +375,101 @@ void PullModelMeshToGles(HolmXcIsland &island)
     float color4[4] = {0.85f, 0.55f, 0.25f, 1.f};
     float yaw = 0.4f;
     float pitch = 0.3f;
-    const int rc = Bridge().modelCopyMesh(island.modelSessionId, verts.data(), vertFloats, indices.data(), indexCount,
-                                          &outV, &outI, center3, &radius, color4, &yaw, &pitch);
+    float light[5] = {0, 0.3f, 0.8f, 0.4f, 1.f};
+    float material[2] = {0.f, 1.f};
+    int32_t texW = 0;
+    int32_t texH = 0;
+    bool useTex = false;
+};
+
+/** 仅 Bridge/Kotlin；调用方必须持 HolmXcMutex。 */
+bool FetchModelMeshCpu(HolmXcIsland &island, ModelMeshCpuPayload &out)
+{
+    if (!EnsureBridgeResolved() || Bridge().modelPeekMesh == nullptr || Bridge().modelCopyMesh == nullptr) {
+        return false;
+    }
+    if (island.modelSessionId == 0) {
+        return false;
+    }
+    int32_t vertFloats = 0;
+    int32_t indexCount = 0;
+    Bridge().modelPeekMesh(island.modelSessionId, &vertFloats, &indexCount);
+    if (vertFloats < 6 || indexCount < 3) {
+        return false;
+    }
+    out.verts.assign(static_cast<size_t>(vertFloats), 0.f);
+    out.indices.assign(static_cast<size_t>(indexCount), 0);
+    out.outV = 0;
+    out.outI = 0;
+    const int rc = Bridge().modelCopyMesh(island.modelSessionId, out.verts.data(), vertFloats, out.indices.data(),
+                                          indexCount, &out.outV, &out.outI, out.center3, &out.radius, out.color4,
+                                          &out.yaw, &out.pitch);
     if (rc != 1) {
+        return false;
+    }
+    if (Bridge().modelFillLight != nullptr) {
+        Bridge().modelFillLight(island.modelSessionId, out.light);
+    }
+    if (Bridge().modelFillMaterial != nullptr) {
+        Bridge().modelFillMaterial(island.modelSessionId, out.material);
+    }
+    out.useTex = false;
+    out.rgba.clear();
+    out.texW = 0;
+    out.texH = 0;
+    if (Bridge().modelPeekBaseColor != nullptr && Bridge().modelCopyBaseColor != nullptr) {
+        int32_t tw = 0;
+        int32_t th = 0;
+        int32_t tBytes = 0;
+        int32_t useTex = 0;
+        Bridge().modelPeekBaseColor(island.modelSessionId, &tw, &th, &tBytes, &useTex);
+        if (useTex != 0 && tw > 0 && th > 0 && tBytes >= tw * th * 4) {
+            out.rgba.assign(static_cast<size_t>(tBytes), 0);
+            int32_t outW = 0;
+            int32_t outH = 0;
+            const int trc =
+                Bridge().modelCopyBaseColor(island.modelSessionId, out.rgba.data(), tBytes, &outW, &outH);
+            if (trc == 1 && outW > 0 && outH > 0) {
+                out.useTex = true;
+                out.texW = outW;
+                out.texH = outH;
+            }
+        }
+    }
+    return true;
+}
+
+/** 纯 GLES；可在放掉 HolmXcMutex 后调用（须 modelHeavyWork 与 Destroy 握手）。 */
+void ApplyModelMeshToGles(HolmXcIsland &island, const ModelMeshCpuPayload &payload)
+{
+    if (!island.modelGl.ready) {
         return;
     }
-    HolmXcModelGlSetMeshes(island.modelGl, verts.data(), outV, indices.data(), outI, center3[0], center3[1],
-                           center3[2], radius, color4[0], color4[1], color4[2], color4[3]);
-    HolmXcModelGlSetOrbit(island.modelGl, yaw, pitch, true);
-    if (Bridge().modelFillLight != nullptr) {
-        float light[5] = {0, 0.3f, 0.8f, 0.4f, 1.f};
-        Bridge().modelFillLight(island.modelSessionId, light);
-        HolmXcModelGlSetLit(island.modelGl, light[0] > 0.5f, light[1], light[2], light[3], light[4]);
+    HolmXcModelGlSetMeshes(island.modelGl, payload.verts.data(), payload.outV, payload.indices.data(), payload.outI,
+                           payload.center3[0], payload.center3[1], payload.center3[2], payload.radius,
+                           payload.color4[0], payload.color4[1], payload.color4[2], payload.color4[3]);
+    HolmXcModelGlSetOrbit(island.modelGl, payload.yaw, payload.pitch, true);
+    HolmXcModelGlSetLit(island.modelGl, payload.light[0] > 0.5f, payload.light[1], payload.light[2], payload.light[3],
+                        payload.light[4]);
+    HolmXcModelGlSetMaterial(island.modelGl, payload.material[0], payload.material[1]);
+    if (payload.useTex && payload.texW > 0 && payload.texH > 0 && !payload.rgba.empty()) {
+        HolmXcModelGlSetBaseColor(island.modelGl, payload.rgba.data(), payload.texW, payload.texH);
+    } else {
+        HolmXcModelGlClearBaseColor(island.modelGl);
     }
+}
+
+/** 兼容旧调用：锁内 Fetch + Apply（短路径 / StartModel）。 */
+void PullModelMeshToGles(HolmXcIsland &island)
+{
+    if (!island.modelGl.ready) {
+        return;
+    }
+    ModelMeshCpuPayload payload;
+    if (!FetchModelMeshCpu(island, payload)) {
+        return;
+    }
+    ApplyModelMeshToGles(island, payload);
 }
 
 bool ModelGpuReady(const HolmXcIsland &island)
@@ -402,8 +477,11 @@ bool ModelGpuReady(const HolmXcIsland &island)
     return island.modelHandle != 0 || island.modelGl.ready;
 }
 
-/** attach 已发出；异步 parse 完成后建 GPU / FireReady；加载中不报错。 */
-void TryCompleteModelPresent(HolmXcIsland &island, void *window)
+/**
+ * attach 已发出；异步 parse 完成后建 GPU / FireReady；加载中不报错。
+ * @param frameLock OnFrame 传入时可对纯 GL 段放锁；nullptr 则全程持锁（NAPI/Surface 路径）。
+ */
+void TryCompleteModelPresent(HolmXcIsland &island, void *window, std::unique_lock<std::mutex> *frameLock)
 {
     if (window == nullptr || island.modelSessionId == 0 || !EnsureBridgeResolved()) {
         return;
@@ -464,14 +542,35 @@ void TryCompleteModelPresent(HolmXcIsland &island, void *window)
             FireReady(island, backend[0] ? backend : "wgpu-m0");
         }
     } else {
+        // Bridge Fetch 持锁；EGL create + glBufferData/Tex 可放锁
+        ModelMeshCpuPayload payload;
+        const bool haveMesh = FetchModelMeshCpu(island, payload);
         std::string errCode;
         std::string errMsg;
-        if (!HolmXcModelGlCreate(island.modelGl, window, w, h, &errCode, &errMsg)) {
+        auto createAndApply = [&]() {
+            if (!HolmXcModelGlCreate(island.modelGl, window, w, h, &errCode, &errMsg)) {
+                return false;
+            }
+            if (haveMesh) {
+                ApplyModelMeshToGles(island, payload);
+            }
+            return true;
+        };
+        bool ok = false;
+        if (frameLock != nullptr && frameLock->owns_lock()) {
+            __atomic_store_n(&island.modelHeavyWork, true, __ATOMIC_RELEASE);
+            frameLock->unlock();
+            ok = createAndApply();
+            __atomic_store_n(&island.modelHeavyWork, false, __ATOMIC_RELEASE);
+            frameLock->lock();
+        } else {
+            ok = createAndApply();
+        }
+        if (!ok) {
             FireError(island, errCode.empty() ? "NO_GLES" : errCode.c_str(),
                       errMsg.empty() ? "Model GLES create failed" : errMsg.c_str());
             return;
         }
-        PullModelMeshToGles(island);
         if (!island.readyFired) {
             island.readyFired = true;
             island.blockedNotified = false;
@@ -506,7 +605,7 @@ void StartModelIfNeeded(HolmXcIsland &island, void *window)
         Bridge().modelAttach(island.modelSessionId, island.contentId.c_str(), island.executor.c_str());
     }
     EnsureFrameRegistered(island);
-    TryCompleteModelPresent(island, window);
+    TryCompleteModelPresent(island, window, nullptr);
 }
 
 float NormalizeRenderScale(float value)
@@ -703,72 +802,108 @@ void OnFramePump(OH_NativeXComponent *component, uint64_t timestamp, uint64_t /*
     }
 
     if (IsModel(island)) {
+        const std::string xcId = idBuf;
+        auto refindIsland = [&]() -> HolmXcIsland * {
+            auto found = map.find(xcId);
+            if (found == map.end()) {
+                return nullptr;
+            }
+            return &found->second;
+        };
+        // 仅纯 GL 放锁；Bridge/Kotlin 必须持 HolmXcMutex（放锁调 Bridge 会竞态崩）。
+        auto runGlHeavy = [&](HolmXcIsland &target, auto &&work) {
+            __atomic_store_n(&target.modelHeavyWork, true, __ATOMIC_RELEASE);
+            lock.unlock();
+            work(target);
+            __atomic_store_n(&target.modelHeavyWork, false, __ATOMIC_RELEASE);
+            lock.lock();
+        };
+
         if (!ModelGpuReady(island) && island.nativeWindow != nullptr) {
             island.deferJs = true;
-            TryCompleteModelPresent(island, island.nativeWindow);
-            if (!ModelGpuReady(island)) {
+            TryCompleteModelPresent(island, island.nativeWindow, &lock);
+            HolmXcIsland *alive = refindIsland();
+            if (alive == nullptr) {
+                return;
+            }
+            if (!ModelGpuReady(*alive)) {
                 lock.unlock();
-                FlushDeferredJs(island);
+                FlushDeferredJs(*alive);
                 return;
             }
             lock.unlock();
-            FlushDeferredJs(island);
+            FlushDeferredJs(*alive);
             lock.lock();
+            alive = refindIsland();
+            if (alive == nullptr) {
+                return;
+            }
         }
-        if (IsRuntime(island)) {
-            if (island.modelHandle == 0 || island.modelSessionId == 0 || !EnsureBridgeResolved() ||
+        HolmXcIsland *cur = refindIsland();
+        if (cur == nullptr) {
+            return;
+        }
+        if (IsRuntime(*cur)) {
+            if (cur->modelHandle == 0 || cur->modelSessionId == 0 || !EnsureBridgeResolved() ||
                 Bridge().tickModelFrame == nullptr) {
                 return;
             }
-            if (!island.modelMeshUploaded && Bridge().uploadModelMeshes != nullptr) {
-                if (Bridge().uploadModelMeshes(static_cast<int64_t>(island.modelHandle), island.modelSessionId) ==
-                    1) {
-                    island.modelMeshUploaded = true;
+            // uploadModelMeshes 含 Bridge，必须持锁
+            if (!cur->modelMeshUploaded && Bridge().uploadModelMeshes != nullptr) {
+                if (Bridge().uploadModelMeshes(static_cast<int64_t>(cur->modelHandle), cur->modelSessionId) == 1) {
+                    cur->modelMeshUploaded = true;
                 }
             }
-            const float aspect = island.modelGl.viewH > 0
-                                     ? static_cast<float>(island.modelGl.viewW) /
-                                           static_cast<float>(std::max(1, island.modelGl.viewH))
-                                     : 1.f;
-            // wgpu ModelPass 用 native size；aspect 由 bridge fillMvp 算
             uint32_t bw = 1;
             uint32_t bh = 1;
-            GetSurfaceSize(island, island.nativeWindow, bw, bh);
+            GetSurfaceSize(*cur, cur->nativeWindow, bw, bh);
             const float aspectWgpu =
                 static_cast<float>(bw) / static_cast<float>(std::max(1u, bh));
-            if (Bridge().tickModelFrame(static_cast<int64_t>(island.modelHandle), island.modelSessionId, aspectWgpu,
-                                        static_cast<float>(dt), island.playing ? 1 : 0) == 0) {
-                if (!island.blockedNotified) {
-                    island.blockedNotified = true;
+            if (Bridge().tickModelFrame(static_cast<int64_t>(cur->modelHandle), cur->modelSessionId, aspectWgpu,
+                                        static_cast<float>(dt), cur->playing ? 1 : 0) == 0) {
+                if (!cur->blockedNotified) {
+                    cur->blockedNotified = true;
                     char codeBuf[64] = {0};
                     char msgBuf[512] = {0};
                     if (Bridge().lastErrorCodeModel != nullptr) {
-                        Bridge().lastErrorCodeModel(static_cast<int64_t>(island.modelHandle), codeBuf,
+                        Bridge().lastErrorCodeModel(static_cast<int64_t>(cur->modelHandle), codeBuf,
                                                     static_cast<int32_t>(sizeof(codeBuf)));
                     }
                     if (Bridge().lastErrorMessageModel != nullptr) {
-                        Bridge().lastErrorMessageModel(static_cast<int64_t>(island.modelHandle), msgBuf,
+                        Bridge().lastErrorMessageModel(static_cast<int64_t>(cur->modelHandle), msgBuf,
                                                        static_cast<int32_t>(sizeof(msgBuf)));
                     }
-                    FireError(island, codeBuf[0] ? codeBuf : "TICK",
+                    FireError(*cur, codeBuf[0] ? codeBuf : "TICK",
                               msgBuf[0] ? msgBuf : "ModelPass tick failed");
                 }
                 return;
             }
-            (void)aspect;
         } else {
-            if (!island.modelGl.ready) {
+            if (!cur->modelGl.ready) {
                 return;
             }
-            PullModelMeshToGles(island);
-            if (Bridge().modelFillLight != nullptr && island.modelSessionId != 0) {
-                float light[5] = {0, 0.3f, 0.8f, 0.4f, 1.f};
-                Bridge().modelFillLight(island.modelSessionId, light);
-                HolmXcModelGlSetLit(island.modelGl, light[0] > 0.5f, light[1], light[2], light[3], light[4]);
+            ModelMeshCpuPayload payload;
+            const bool hasPending = FetchModelMeshCpu(*cur, payload);
+            if (hasPending) {
+                runGlHeavy(*cur, [&payload](HolmXcIsland &isle) { ApplyModelMeshToGles(isle, payload); });
+                cur = refindIsland();
+                if (cur == nullptr) {
+                    return;
+                }
             }
-            const float aspect = static_cast<float>(island.modelGl.viewW) /
-                                 static_cast<float>(std::max(1, island.modelGl.viewH));
-            HolmXcModelGlDrawFrame(island.modelGl, aspect);
+            if (Bridge().modelFillLight != nullptr && cur->modelSessionId != 0) {
+                float light[5] = {0, 0.3f, 0.8f, 0.4f, 1.f};
+                Bridge().modelFillLight(cur->modelSessionId, light);
+                HolmXcModelGlSetLit(cur->modelGl, light[0] > 0.5f, light[1], light[2], light[3], light[4]);
+            }
+            if (Bridge().modelFillMaterial != nullptr && cur->modelSessionId != 0) {
+                float mr[2] = {0.f, 1.f};
+                Bridge().modelFillMaterial(cur->modelSessionId, mr);
+                HolmXcModelGlSetMaterial(cur->modelGl, mr[0], mr[1]);
+            }
+            const float aspect = static_cast<float>(cur->modelGl.viewW) /
+                                 static_cast<float>(std::max(1, cur->modelGl.viewH));
+            HolmXcModelGlDrawFrame(cur->modelGl, aspect);
         }
     } else if (IsRuntime(island)) {
         if (island.sessionHandle == 0 || !EnsureBridgeResolved()) {
@@ -1118,8 +1253,9 @@ void ApplyModelOrbitNudge(HolmXcIsland &island, float dx, float dy)
         Bridge().modelNudge(island.modelSessionId, dx, dy);
     }
     if (island.modelGl.ready) {
+        // 对齐 Android：yaw -= dx；pitch += dy
         island.modelGl.yaw -= dx * 0.01f;
-        float pitch = island.modelGl.pitch - dy * 0.01f;
+        float pitch = island.modelGl.pitch + dy * 0.01f;
         if (pitch < -1.2f) {
             pitch = -1.2f;
         }

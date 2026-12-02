@@ -1,5 +1,50 @@
 # changelog · HolmContent + 最小 glTF（ADR 0016）
 
+## 2026-12-02（速速改 · Ohos Tokyo THREAD_BLOCK_6S）
+
+- [FIX] `holm_ohos_model_copy_base_color`：67MB 逐字节循环 → `memcpy`（栈仍在 FlushVsync）
+- [FIX] Ohos JPEG 解码 `SetDesiredSize(2048)`，Tokyo 4096² → ≤2048²
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-ohos-glb.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：拷贝热点+降采样｜待批 0
+
+## 2026-12-02（速速改 · Ohos Tokyo 卡死 + orbit 反向）
+
+- [FIX] Ohos Model orbit pitch 对齐 Android（`+ dy`）；Bridge + `holm_xc_plugin` GLES 热路径
+- [FIX] OnFrame Tokyo 级 mesh/贴图上传放 `HolmXcMutex`（`modelHeavyWork` 与 Destroy 握手），减轻主线程/NAPI 卡死
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-ohos-glb.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：壳锁与符号对齐｜待批 0
+
+## 2026-12-02（速速改 · Ohos JPEG baseColor）
+
+- [FIX] Ohos `GltfImageDecoder`：JPEG 走 Image Kit `CreateFromData` → PixelMap → RGBA（Soldier/Tokyo 不再 MODEL_LOAD no JPEG）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：平台默认解码补齐｜待批 0
+
+## 2026-12-02（速速改 · wgpu baseColor sRGB）
+
+- [FIX] kmp-wgpu ModelPass baseColor / 白占位改为 `Rgba8UnormSrgb`（surface 已选 sRGB；对齐 glTF，消 GLES↔wgpu 贴图偏色）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md
+- 已知遗留：须重编并入仓 Android `libkmp_wgpu_native.so`（本机已编拷）；iOS/Ohos/wasm 仍须各自重编
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：native 色域一处｜待批 0
+
+## 2026-12-02（审查回执行 · texture-mr P1/P2）
+
+- [FIX] P2-wgpu-basecolor-reupload-per-frame：Android/H5 `pushModelFrameToPass` 按贴图 dirty key 再 `setBaseColorRgba`/`clearBaseColor`
+- [FIX] P1-plan-soft-drift：iOS GLES `sampler2D` + 上传；帧路径 `materialFactors` 热更；Ohos GLES `SetBaseColor` + `peek/copy_base_color` 桥
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md｜审查回执行=P1/P2
+- 已知遗留：iOS/Ohos/wasm wgpu native 仍须重编后 wgpu 轨贴图才生效；真机勾表待审
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：审查回执行 Present 接线｜待批 0
+
+## 2026-12-02（ADR 0021 · Model baseColor 贴图 + MR 因子）
+
+- [ADD] ADR 0021：整文件材质 baseColor 贴图 + metallic/roughness 因子；`GltfImageDecoder` SPI；lit 最多 8 灯 glTF-like BRDF；`albedoOverrideUri` 未接线
+- [MODIFY] CONTEXT / guide / adr README：术语与 lit 伪代码
+- [ADD] M1–M6：四端 GLES UV/MR + 贴图（Android/H5 齐；iOS/Ohos GLES 见同日审查回执行）+ kmp-wgpu ModelPass UV/纹理/多灯 MR（Android JNI 齐；iOS/Ohos C ABI + H5 wasm 绑定齐，须重编 native）
+- [ADD] Demo metallic/roughness 滑杆；H5 Worker 回传 MR，有 baseColorTexture 则回退主线程解码（fail-loud）
+- 轻量治理：路径=按计划行事｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-texture-mr.md（待审核员）
+- 已知遗留：Android `libkmp_wgpu_native.so` 已本机重编；iOS xcframework / Ohos so / wasm 仍须重编后 wgpu 轨贴图/MR 才生效
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：纯业务 ADR 0021 Present｜待批 0（已达标 0）
+
 ## 2026-11-19
 
 - [FIX] 审查 holm-h5-glb-r2：禁 Lite Offscreen 争用 + 消 `SHADER_WRAP`（见 kuikly-dev-h5 changelog）

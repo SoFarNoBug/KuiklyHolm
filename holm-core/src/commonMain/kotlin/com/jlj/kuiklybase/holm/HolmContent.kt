@@ -39,11 +39,16 @@ class HolmModelContent private constructor(
     private var _yaw: Float = yaw
     private var _pitch: Float = pitch
     private var _lights: List<HolmModelLight> = lights.take(MAX_LIGHTS)
+    /** null = 用 glb materials[0]；非 null = 业务热覆盖（ADR 0021）。 */
+    private var _metallicOverride: Float? = null
+    private var _roughnessOverride: Float? = null
 
     val orbitEnabled: Boolean get() = _orbitEnabled
     val yaw: Float get() = _yaw
     val pitch: Float get() = _pitch
     val lights: List<HolmModelLight> get() = _lights
+    val metallicOverride: Float? get() = _metallicOverride
+    val roughnessOverride: Float? get() = _roughnessOverride
 
     fun setOrbitEnabled(enabled: Boolean) {
         _orbitEnabled = enabled
@@ -60,6 +65,16 @@ class HolmModelContent private constructor(
     /** 热更新灯光；不触发 glTF 重载。空列表 = unlit。 */
     fun setLights(value: List<HolmModelLight>) {
         _lights = value.take(MAX_LIGHTS)
+    }
+
+    /** 热覆盖 metallic；不重载 glTF。传 null 恢复用文件值。 */
+    fun setMetallic(value: Float?) {
+        _metallicOverride = value?.coerceIn(0f, 1f)
+    }
+
+    /** 热覆盖 roughness；不重载 glTF。传 null 恢复用文件值。 */
+    fun setRoughness(value: Float?) {
+        _roughnessOverride = value?.coerceIn(0f, 1f)
     }
 
     companion object {

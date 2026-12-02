@@ -178,7 +178,15 @@ internal object HolmJsModelPresenter {
                 indices = uint32ToIntArray(m.indices.unsafeCast<Uint32Array>()),
             )
         }
-        return GltfDocument(meshes = meshes, baseColorFactor = baseColor, baseColorImage = null)
+        val metallic = (data.metallicFactor as? Number)?.toFloat() ?: 1f
+        val roughness = (data.roughnessFactor as? Number)?.toFloat() ?: 1f
+        return GltfDocument(
+            meshes = meshes,
+            baseColorFactor = baseColor,
+            baseColorImage = null,
+            metallicFactor = metallic,
+            roughnessFactor = roughness,
+        )
     }
 
     private fun float32ToFloatArray(arr: Float32Array): FloatArray {

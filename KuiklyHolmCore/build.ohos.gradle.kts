@@ -46,16 +46,16 @@ kotlin {
                 compileOnly("com.tencent.kuikly-open:core-render-android:${Version.getKuiklyOhosVersion()}")
             }
         }
-        // 与主工程 mobileMain 同目录：MeshUpload + holm-gltf（ADR 0019 Ohos）
-        val mobileMain by creating {
+        // 与主工程 modelPresentMain 对齐：MeshUpload + holm-gltf（ADR 0019/0021 Ohos）
+        val modelPresentMain by creating {
             dependsOn(commonMain)
-            kotlin.srcDir("src/mobileMain/kotlin")
+            kotlin.srcDir("src/modelPresentMain/kotlin")
             dependencies {
                 implementation(project(":holm-gltf"))
             }
         }
         val ohosArm64Main by getting {
-            dependsOn(mobileMain)
+            dependsOn(modelPresentMain)
             dependencies {
                 api(project(":holm-renderer-gl"))
                 api(project(":holm-renderer-wgpu"))

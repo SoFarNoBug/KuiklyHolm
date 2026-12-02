@@ -134,6 +134,16 @@ class HolmSurfaceAttr : ComposeAttr() {
         return this
     }
 
+    fun bridgeModelMetallic(value: String): HolmSurfaceAttr {
+        PROP_BRIDGE_MODEL_METALLIC with value
+        return this
+    }
+
+    fun bridgeModelRoughness(value: String): HolmSurfaceAttr {
+        PROP_BRIDGE_MODEL_ROUGHNESS with value
+        return this
+    }
+
     /** H5 双包 fromBytes：Base64；过大则空串（请改 asset）。 */
     fun bridgeModelBytesB64(value: String): HolmSurfaceAttr {
         PROP_BRIDGE_MODEL_BYTES_B64 with value
@@ -159,6 +169,8 @@ class HolmSurfaceAttr : ComposeAttr() {
         const val PROP_BRIDGE_MODEL_PITCH: String = "modelPitch"
         const val PROP_BRIDGE_MODEL_LIGHTS: String = "modelLights"
         const val PROP_BRIDGE_MODEL_SOLID: String = "modelSolidColor"
+        const val PROP_BRIDGE_MODEL_METALLIC: String = "modelMetallic"
+        const val PROP_BRIDGE_MODEL_ROUGHNESS: String = "modelRoughness"
         const val PROP_BRIDGE_MODEL_BYTES_B64: String = "modelBytesB64"
         const val CONTENT_KIND_EMPTY: String = "empty"
         const val CONTENT_KIND_SHADER: String = "shader"
@@ -367,6 +379,12 @@ fun HolmSurface(
                         bridgeModelPitch(content.pitch)
                         bridgeModelLights(HolmModelNviCodec.encodeLights(content.lights))
                         bridgeModelSolidColor(HolmModelNviCodec.encodeColor(content.solidColorRgba))
+                        bridgeModelMetallic(
+                            HolmModelNviCodec.encodeOptionalFloat(content.metallicOverride),
+                        )
+                        bridgeModelRoughness(
+                            HolmModelNviCodec.encodeOptionalFloat(content.roughnessOverride),
+                        )
                     }
                 }
                 playing(playing)

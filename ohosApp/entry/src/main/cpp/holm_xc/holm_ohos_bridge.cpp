@@ -106,6 +106,9 @@ bool HolmOhosBridgeResolve(HolmOhosBridgeApi *outApi)
     BindOptional(api.modelPeekMesh, "holm_ohos_model_peek_mesh");
     BindOptional(api.modelCopyMesh, "holm_ohos_model_copy_mesh");
     BindOptional(api.modelFillLight, "holm_ohos_model_fill_light");
+    BindOptional(api.modelFillMaterial, "holm_ohos_model_fill_material");
+    BindOptional(api.modelPeekBaseColor, "holm_ohos_model_peek_base_color");
+    BindOptional(api.modelCopyBaseColor, "holm_ohos_model_copy_base_color");
 
     *outApi = api;
     return true;

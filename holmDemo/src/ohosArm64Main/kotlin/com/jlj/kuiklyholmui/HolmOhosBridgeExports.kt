@@ -12,8 +12,11 @@ import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.FloatVar
 import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
+import platform.posix.memcpy
 import kotlin.experimental.ExperimentalNativeApi
 
 /**
@@ -270,4 +273,59 @@ fun holmOhosModelFillLight(sessionId: Long, out5: CPointer<FloatVar>?) {
     for (i in 0 until 5) {
         out5[i] = light.getOrElse(i) { 0f }
     }
+}
+
+@CName("holm_ohos_model_fill_material")
+fun holmOhosModelFillMaterial(sessionId: Long, out2: CPointer<FloatVar>?) {
+    if (out2 == null) return
+    val mr = HolmOhosModelBridge.materialFactors(sessionId)
+    out2[0] = mr.getOrElse(0) { 0f }
+    out2[1] = mr.getOrElse(1) { 1f }
+}
+
+@CName("holm_ohos_model_peek_base_color")
+fun holmOhosModelPeekBaseColor(
+    sessionId: Long,
+    outW: CPointer<IntVar>?,
+    outH: CPointer<IntVar>?,
+    outBytes: CPointer<IntVar>?,
+    outUseTex: CPointer<IntVar>?,
+) {
+    val peek = HolmOhosModelBridge.peekBaseColor(sessionId)
+    outW?.set(0, peek[0])
+    outH?.set(0, peek[1])
+    outBytes?.set(0, peek[2])
+    outUseTex?.set(0, peek[3])
+}
+
+@CName("holm_ohos_model_copy_base_color")
+fun holmOhosModelCopyBaseColor(
+    sessionId: Long,
+    rgba: CPointer<ByteVar>?,
+    cap: Int,
+    outW: CPointer<IntVar>?,
+    outH: CPointer<IntVar>?,
+): Int {
+    val peek = HolmOhosModelBridge.peekBaseColor(sessionId)
+    if (peek[3] == 0 || peek[2] <= 0) {
+        outW?.set(0, 0)
+        outH?.set(0, 0)
+        return 0
+    }
+    if (rgba == null || cap < peek[2]) {
+        outW?.set(0, peek[0])
+        outH?.set(0, peek[1])
+        return -1
+    }
+    val buf = ByteArray(peek[2])
+    val wh = IntArray(2)
+    val rc = HolmOhosModelBridge.copyBaseColor(sessionId, buf, wh)
+    outW?.set(0, wh[0])
+    outH?.set(0, wh[1])
+    if (rc != 1) return rc
+    // Tokyo 4096² ≈67MB：禁止逐字节循环（主线程 THREAD_BLOCK_6S）
+    buf.usePinned { pinned ->
+        memcpy(rgba, pinned.addressOf(0), peek[2].toULong())
+    }
+    return 1
 }

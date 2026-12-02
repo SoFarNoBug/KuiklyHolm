@@ -81,6 +81,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
     private var _modelPass: HolmModelPass? = null
     private var _modelPacked: HolmModelMeshUpload.Packed? = null
     private var _lastModelDoc: GltfDocument? = null
+    /** wgpu baseColor 上传世代（审查 P2-wgpu-basecolor-reupload-per-frame）。 */
+    private var _modelBaseColorUploadKey: Int = Int.MIN_VALUE
     private var _modelYaw: Float = 0.4f
     private var _modelPitch: Float = 0.3f
     private val _modelMvp = FloatArray(16)
@@ -457,6 +459,10 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         if (!HolmExecutor.isWgpu(_executor)) {
             if (packed != null) {
                 _modelRenderer?.setAppearance(packed.color, lights)
+                _modelRenderer?.setMaterialFactors(
+                    content.metallicOverride ?: packed.metallic,
+                    content.roughnessOverride ?: packed.roughness,
+                )
             }
             _modelRenderer?.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
         } else {
@@ -1691,8 +1697,14 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         if (!_modelMode) return
         _modelContent = content
         _lastModelDoc = doc
-        val packed = HolmModelMeshUpload.pack(doc, content.solidColorRgba)
+        val packed = HolmModelMeshUpload.pack(
+            doc,
+            content.solidColorRgba,
+            content.metallicOverride,
+            content.roughnessOverride,
+        )
         _modelPacked = packed
+        _modelBaseColorUploadKey = Int.MIN_VALUE
         val asset = content.assetPath?.trim().orEmpty()
         val fileUri = content.fileUri?.trim().orEmpty()
         val bytesB64 = _bridgeModelBytesB64.trim()
@@ -1727,6 +1739,7 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         fireError(code, message)
         _modelPacked = null
         _lastModelDoc = null
+        _modelBaseColorUploadKey = Int.MIN_VALUE
         if (HolmExecutor.isWgpu(_executor)) {
             _modelPass?.setMeshes(FloatArray(0), IntArray(0))
         } else {
@@ -1744,6 +1757,7 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         _modelContent = null
         _modelPacked = null
         _lastModelDoc = null
+        _modelBaseColorUploadKey = Int.MIN_VALUE
         _modelLoadedSource = ""
         detachModelPointer()
         destroyModelHost()
@@ -1791,9 +1805,18 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         }
         renderer.onPerf = { fps, frameMs -> firePerf(fps, frameMs) }
         renderer.lightsProvider = { _modelContent?.lights.orEmpty() }
+        renderer.metallicProvider = { _modelContent?.metallicOverride }
+        renderer.roughnessProvider = { _modelContent?.roughnessOverride }
         _modelRenderer = renderer
         val color = _modelContent?.solidColorRgba ?: floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
         renderer.setAppearance(color, _modelContent?.lights.orEmpty())
+        val packedMr = _modelPacked
+        if (packedMr != null) {
+            renderer.setMaterialFactors(
+                _modelContent?.metallicOverride ?: packedMr.metallic,
+                _modelContent?.roughnessOverride ?: packedMr.roughness,
+            )
+        }
         renderer.setOrbit(_modelYaw, _modelPitch, _modelContent?.orbitEnabled ?: true)
         renderer.setPlaying(effectivePlaying())
         var ok = renderer.attach(_canvas, size.first, size.second)
@@ -1909,18 +1932,51 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         } else {
             floatArrayOf(0.3f, 0.8f, 0.4f)
         }
-        val intensity = if (lit) lights[0].intensity.coerceAtLeast(0f) else 1f
-        val color = if (lit && intensity != 1f) {
-            floatArrayOf(
-                packed.color[0] * intensity,
-                packed.color[1] * intensity,
-                packed.color[2] * intensity,
-                packed.color[3],
-            )
+        pass.setFrame(_modelMvp, packed.color, lit, lightDir)
+        val metallic = content?.metallicOverride ?: packed.metallic
+        val roughness = content?.roughnessOverride ?: packed.roughness
+        pass.setMaterial(metallic, roughness)
+        val eyeDist = packed.radius * 3.2f
+        val cy = kotlin.math.cos(_modelPitch.toDouble()).toFloat()
+        val eye = floatArrayOf(
+            packed.center[0] + eyeDist * cy * kotlin.math.sin(_modelYaw.toDouble()).toFloat(),
+            packed.center[1] + eyeDist * kotlin.math.sin(_modelPitch.toDouble()).toFloat(),
+            packed.center[2] + eyeDist * cy * kotlin.math.cos(_modelYaw.toDouble()).toFloat(),
+        )
+        pass.setEye(eye)
+        val n = lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
+        if (n > 0) {
+            val dirs = FloatArray(n * 3)
+            val cols = FloatArray(n * 3)
+            val ints = FloatArray(n)
+            for (i in 0 until n) {
+                val L = lights[i]
+                dirs[i * 3] = L.directionX
+                dirs[i * 3 + 1] = L.directionY
+                dirs[i * 3 + 2] = L.directionZ
+                cols[i * 3] = L.colorR
+                cols[i * 3 + 1] = L.colorG
+                cols[i * 3 + 2] = L.colorB
+                ints[i] = L.intensity
+            }
+            pass.setLights(dirs, cols, ints)
         } else {
-            packed.color
+            pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
-        pass.setFrame(_modelMvp, color, lit, lightDir)
+        val img = packed.baseColorImage
+        val texKey = if (packed.useTexture && img != null) {
+            31 * img.width + 37 * img.height + img.rgba.size + img.rgba.contentHashCode()
+        } else {
+            0
+        }
+        if (texKey != _modelBaseColorUploadKey) {
+            _modelBaseColorUploadKey = texKey
+            if (img != null && texKey != 0) {
+                pass.setBaseColorRgba(img.rgba, img.width, img.height)
+            } else {
+                pass.clearBaseColor()
+            }
+        }
     }
 
     private fun startModelWgpuLoop() {

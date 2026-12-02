@@ -67,6 +67,14 @@ object HolmModelNviCodec {
         return out
     }
 
+    fun encodeOptionalFloat(value: Float?): String =
+        if (value == null) "" else value.toString()
+
+    fun decodeOptionalFloat(raw: String): Float? {
+        if (raw.isBlank()) return null
+        return raw.toFloatOrNull()?.coerceIn(0f, 1f)
+    }
+
     @OptIn(ExperimentalEncodingApi::class)
     fun encodeBytesB64(bytes: ByteArray?): String {
         if (bytes == null || bytes.isEmpty()) return ""

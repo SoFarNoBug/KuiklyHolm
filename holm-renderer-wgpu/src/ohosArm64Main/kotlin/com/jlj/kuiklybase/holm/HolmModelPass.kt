@@ -26,6 +26,25 @@ class HolmModelPass private constructor(
         _pass.setFrame(mvp, color, lit, lightDir)
     }
 
+    fun setMaterial(metallic: Float, roughness: Float) {
+        _pass.setMaterial(metallic, roughness)
+    }
+
+    fun setEye(eye: FloatArray) {
+        _pass.setEye(eye)
+    }
+
+    fun setLights(dirs: FloatArray, colors: FloatArray, intensities: FloatArray) {
+        _pass.setLights(dirs, colors, intensities)
+    }
+
+    fun setBaseColorRgba(rgba: ByteArray, width: Int, height: Int): Boolean =
+        _pass.setBaseColorRgba(rgba, width, height)
+
+    fun clearBaseColor() {
+        _pass.clearBaseColor()
+    }
+
     fun setPlaying(playing: Boolean) {
         _pass.setPlaying(playing)
     }

@@ -1,5 +1,11 @@
 # changelog · kuikly-dev-ohos
 
+## 2026-12-02（速速改 · Tokyo THREAD_BLOCK_6S）
+
+- [FIX] `copy_base_color` 逐字节 → `memcpy`；JPEG `SetDesiredSize(2048)`（见 holm-content-gltf changelog）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-ohos-glb.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：主线程拷贝热点｜待批 0
+
 ## 2026-11-19（审查 r4 · 通过）
 
 - [NOTE] 用户确认 P2 回执行后真机 OK → r4 关 `P2-model-session-map-unsync` / `P2-per-frame-float-alloc`；`P2-maxfps-ge55-peak` 仍可选

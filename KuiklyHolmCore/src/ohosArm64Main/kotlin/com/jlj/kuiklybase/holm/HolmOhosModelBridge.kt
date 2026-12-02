@@ -40,6 +40,8 @@ class HolmOhosModelSnapshot(
     val colorG: Float,
     val colorB: Float,
     val colorA: Float,
+    val metallic: Float,
+    val roughness: Float,
     val yaw: Float,
     val pitch: Float,
     val orbitEnabled: Boolean,
@@ -53,6 +55,7 @@ object HolmOhosModelBridge {
     private val _fallbackColor = floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
     private val _fallbackColorLit = FloatArray(4)
     private val _fallbackLight = floatArrayOf(0f, 0.3f, 0.8f, 0.4f, 1f)
+    private val _fallbackMaterial = floatArrayOf(0f, 1f)
     private val _parseWorker = Worker.start(name = "holm-ohos-model-parse")
 
     fun createSession(): Long {
@@ -139,6 +142,47 @@ object HolmOhosModelBridge {
     fun lightDirIntensity(sessionId: Long): FloatArray =
         session(sessionId)?.lightDirIntensity() ?: _fallbackLight
 
+    /** [0]=metallic [1]=roughness；勿跨帧持有。 */
+    fun materialFactors(sessionId: Long): FloatArray =
+        session(sessionId)?.materialFactors() ?: _fallbackMaterial
+
+    fun baseColorImage(sessionId: Long): com.jlj.kuiklybase.holm.gltf.GltfImage? =
+        session(sessionId)?.baseColorImage()
+
+    fun useTexture(sessionId: Long): Boolean =
+        session(sessionId)?.useTexture() == true
+
+    /**
+     * GLES/C 桥 peek：[0]=width [1]=height [2]=byteCount [3]=useTex(0/1)。
+     * 无贴图时全 0。
+     */
+    fun peekBaseColor(sessionId: Long): IntArray {
+        if (!useTexture(sessionId)) return intArrayOf(0, 0, 0, 0)
+        val img = baseColorImage(sessionId) ?: return intArrayOf(0, 0, 0, 0)
+        return intArrayOf(img.width, img.height, img.rgba.size, 1)
+    }
+
+    /**
+     * 拷贝 RGBA8888 到调用方缓冲。
+     * @return 1 成功；0 无贴图；-1 缓冲不足（仍写 outW/outH）。
+     */
+    fun copyBaseColor(
+        sessionId: Long,
+        rgba: ByteArray?,
+        outWH: IntArray,
+    ): Int {
+        outWH[0] = 0
+        outWH[1] = 0
+        if (!useTexture(sessionId)) return 0
+        val img = baseColorImage(sessionId) ?: return 0
+        outWH[0] = img.width
+        outWH[1] = img.height
+        val need = img.rgba.size
+        if (rgba == null || rgba.size < need) return -1
+        img.rgba.copyInto(rgba)
+        return 1
+    }
+
     /** intensity≠1 时写入独立 lit scratch，避免与 [colorRgba] 同缓冲互踩。 */
     fun colorWithIntensity(sessionId: Long, intensity: Float): FloatArray =
         session(sessionId)?.colorWithIntensity(intensity) ?: run {
@@ -205,6 +249,7 @@ object HolmOhosModelBridge {
         private val _colorScratch = FloatArray(4)
         private val _colorLitScratch = FloatArray(4)
         private val _lightScratch = FloatArray(5)
+        private val _materialScratch = FloatArray(2)
 
         fun cancel() {
             _gen.addAndGet(1)
@@ -258,7 +303,12 @@ object HolmOhosModelBridge {
                 try {
                     val bytes = loadBytes(content)
                     val doc = GltfDocument.parse(bytes)
-                    val packed = HolmModelMeshUpload.pack(doc, content.solidColorRgba)
+                    val packed = HolmModelMeshUpload.pack(
+                        doc,
+                        content.solidColorRgba,
+                        content.metallicOverride,
+                        content.roughnessOverride,
+                    )
                     _handoff = ParseHandoff(gen = gen, ok = true, packed = packed, errorMessage = "")
                 } catch (t: Throwable) {
                     val msg = when (t) {
@@ -295,8 +345,9 @@ object HolmOhosModelBridge {
             drainHandoff()
             val content = _content ?: return
             if (!content.orbitEnabled) return
+            // 对齐 Android：yaw -= dx；pitch += dy（指滑与转台同向）
             _yaw -= dx * 0.01f
-            _pitch = (_pitch - dy * 0.01f).coerceIn(-1.2f, 1.2f)
+            _pitch = (_pitch + dy * 0.01f).coerceIn(-1.2f, 1.2f)
             content.setYaw(_yaw)
             content.setPitch(_pitch)
         }
@@ -391,6 +442,26 @@ object HolmOhosModelBridge {
             _colorLitScratch[2] = base[2] * intensity
             _colorLitScratch[3] = base[3]
             return _colorLitScratch
+        }
+
+        fun materialFactors(): FloatArray {
+            drainHandoff()
+            val packed = _packed
+            val metallic = _content?.metallicOverride ?: packed?.metallic ?: 0f
+            val roughness = _content?.roughnessOverride ?: packed?.roughness ?: 1f
+            _materialScratch[0] = metallic.coerceIn(0f, 1f)
+            _materialScratch[1] = roughness.coerceIn(0f, 1f)
+            return _materialScratch
+        }
+
+        fun baseColorImage(): com.jlj.kuiklybase.holm.gltf.GltfImage? {
+            drainHandoff()
+            return _packed?.baseColorImage
+        }
+
+        fun useTexture(): Boolean {
+            drainHandoff()
+            return _packed?.useTexture == true
         }
 
         fun lightDirIntensity(): FloatArray {
@@ -494,8 +565,10 @@ object HolmOhosModelBridge {
             }
         }
 
-        private fun snapshotFromPacked(packed: HolmModelMeshUpload.Packed): HolmOhosModelSnapshot =
-            HolmOhosModelSnapshot(
+        private fun snapshotFromPacked(packed: HolmModelMeshUpload.Packed): HolmOhosModelSnapshot {
+            val metallic = _content?.metallicOverride ?: packed.metallic
+            val roughness = _content?.roughnessOverride ?: packed.roughness
+            return HolmOhosModelSnapshot(
                 verts = packed.verts,
                 indices = packed.indices,
                 centerX = packed.center[0],
@@ -506,10 +579,13 @@ object HolmOhosModelBridge {
                 colorG = packed.color[1],
                 colorB = packed.color[2],
                 colorA = packed.color[3],
+                metallic = metallic,
+                roughness = roughness,
                 yaw = _yaw,
                 pitch = _pitch,
                 orbitEnabled = _content?.orbitEnabled ?: true,
             )
+        }
 
         private fun loadBytes(content: HolmModelContent): ByteArray {
             content.bytes?.let { return it }

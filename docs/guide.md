@@ -184,7 +184,31 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 | `HolmShaderContent(source, vertexSource?, warpAmount?, scrollSpeed?)` | 片元。GL=Shadertoy **正文**；wgpu=WGSL（含 `@fragment fn fs_main`） |
 | `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）；H5 gl=`webgl-model`，wgpu=ModelPass |
 
-`HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
+`HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。`setMetallic` / `setRoughness` 热覆盖 glb 因子（不重载）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
+
+**Model 贴图 / MR（ADR 0021）**
+
+- 整文件一份材质（`materials[0]`）：`baseColorFactor` + 可选 `baseColorTexture`（PNG/JPEG → RGBA）+ `metallicFactor` / `roughnessFactor`（缺省按 glTF：金属 1、粗糙 1）。
+- 解码在 `holm-gltf`：`GltfImageDecoders.setDefault(...)` 可替换默认解码器；**不**走 `HolmProviders`。
+- 显式 `solidColorRgba` → 整模单色，**不用贴图**。`albedoOverrideUri` **未实现**（勿依赖）。
+- `lights` 空：unlit = 贴图×factor（或 solid），**忽略** MR。有灯：最多 8 盏累加；BRDF 靠近 glTF metallic-roughness（四端同一伪代码）。
+- 有贴图引用但解码失败 / 非 PNG·JPEG / 无 UV → fail-loud（`MODEL_LOAD` / 解析异常），禁止静默素色冒充。
+
+**lit 伪代码（四端必须同构）**
+
+```
+base = texture(uv) * baseColorFactor   // 或 solidColor；无贴图则仅 factor
+if unlit: out = base; return
+N = normalize(normal)
+accum = 0
+for each light in lights[0..7]:
+  L = normalize(-light.dir)
+  NdotL = max(dot(N,L), 0)
+  diffuse = mix(base.rgb, 0, metallic) * NdotL
+  // specular: GGX + Fresnel 近似（F0 = mix(0.04, base.rgb, metallic)；roughness 控高光）
+  accum += (diffuse + specular) * light.color * light.intensity
+out = vec4(accum, base.a)
+```
 
 ### Attr（岛级）
 
