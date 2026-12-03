@@ -283,6 +283,11 @@ fun holmOhosModelFillMaterial(sessionId: Long, out2: CPointer<FloatVar>?) {
     out2[1] = mr.getOrElse(1) { 1f }
 }
 
+/** ADR 0022：0 textured / 1 solid / 2 wireframe。 */
+@CName("holm_ohos_model_display_mode")
+fun holmOhosModelDisplayMode(sessionId: Long): Int =
+    HolmOhosModelBridge.displayMode(sessionId)
+
 @CName("holm_ohos_model_peek_base_color")
 fun holmOhosModelPeekBaseColor(
     sessionId: Long,

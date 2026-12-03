@@ -43,6 +43,14 @@ class HolmModelPass private constructor(
         _pass.clearBaseColor()
     }
 
+    fun setDisplayMode(mode: Int) {
+        _pass.setDisplayMode(mode)
+    }
+
+    fun setUseTexture(useTex: Boolean) {
+        _pass.setUseTexture(useTex)
+    }
+
     fun setPlaying(playing: Boolean) {
         _pass.setPlaying(playing)
     }

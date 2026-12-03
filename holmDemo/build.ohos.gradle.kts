@@ -132,6 +132,8 @@ kotlin {
             linkerOpts += "-u"
             linkerOpts += "holm_ohos_model_fill_material"
             linkerOpts += "-u"
+            linkerOpts += "holm_ohos_model_display_mode"
+            linkerOpts += "-u"
             linkerOpts += "holm_ohos_model_peek_base_color"
             linkerOpts += "-u"
             linkerOpts += "holm_ohos_model_copy_base_color"

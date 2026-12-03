@@ -14,6 +14,10 @@ object HolmWgpuOhosBridge {
     private val _models = mutableMapOf<Long, HolmModelPass>()
     /** 壳 HolmXcMutex 串行 OnFrame；仅本帧 setFrame 前暂存 lightDir。 */
     private val _lightDirScratch = FloatArray(3)
+    /** Pass 句柄 → 贴图 residency（solid/wire 勿清 GPU；切回 textured 升沿重灌）。 */
+    private val _modelLastWantTex = mutableMapOf<Long, Boolean>()
+    private val _modelTexUploadKey = mutableMapOf<Long, Int>()
+    private val _drawColorScratch = FloatArray(4)
 
     /**
      * @return null 表示 OK；否则为 BLOCKED 文案。
@@ -96,6 +100,8 @@ object HolmWgpuOhosBridge {
     fun destroyModel(handle: Long) {
         if (handle == 0L) return
         _models.remove(handle)?.destroy()
+        _modelLastWantTex.remove(handle)
+        _modelTexUploadKey.remove(handle)
         if (_passes.isEmpty() && _models.isEmpty()) {
             HolmWgpuNative.markPresentable(false)
         }
@@ -143,20 +149,27 @@ object HolmWgpuOhosBridge {
     ): Boolean {
         val pass = _models[handle] ?: return false
         if (!HolmOhosModelBridge.isReady(sessionId)) return false
-        // 勿每帧 currentPacked()；mvp/color/light 用 Session scratch（setFrame 已拷贝进 native）。
         val mvp = HolmOhosModelBridge.fillMvp(sessionId, aspect)
         val light = HolmOhosModelBridge.lightDirIntensity(sessionId)
         val lit = light[0] > 0.5f
         val intensity = if (lit) light[4] else 1f
-        val color = if (lit && intensity != 1f) {
-            HolmOhosModelBridge.colorWithIntensity(sessionId, intensity)
-        } else {
-            HolmOhosModelBridge.colorRgba(sessionId)
-        }
         _lightDirScratch[0] = light[1]
         _lightDirScratch[1] = light[2]
         _lightDirScratch[2] = light[3]
-        pass.setFrame(mvp, color, lit, _lightDirScratch)
+        val mode = HolmOhosModelBridge.displayMode(sessionId)
+        val modeEnum = HolmModelPresentRules.modeFromInt(mode)
+        val img = HolmOhosModelBridge.baseColorImage(sessionId)
+        val wantTex = HolmModelPresentRules.wantTexture(modeEnum, img)
+        pass.setDisplayMode(mode)
+        HolmModelPresentRules.fillDrawColor(
+            out = _drawColorScratch,
+            mode = modeEnum,
+            packedColor = HolmOhosModelBridge.colorRgba(sessionId),
+            solidColor = HolmOhosModelBridge.solidColorRgba(sessionId),
+            intensity = intensity,
+        )
+        val frameLit = HolmModelPresentRules.frameLit(modeEnum, lit)
+        pass.setFrame(mvp, _drawColorScratch, frameLit, _lightDirScratch)
         val mr = HolmOhosModelBridge.materialFactors(sessionId)
         pass.setMaterial(mr[0], mr[1])
         val snap = HolmOhosModelBridge.currentPacked(sessionId)
@@ -168,10 +181,11 @@ object HolmWgpuOhosBridge {
                     snap.centerX + eyeDist * cy * kotlin.math.sin(snap.yaw.toDouble()).toFloat(),
                     snap.centerY + eyeDist * kotlin.math.sin(snap.pitch.toDouble()).toFloat(),
                     snap.centerZ + eyeDist * cy * kotlin.math.cos(snap.yaw.toDouble()).toFloat(),
+                    if (wantTex) 1f else 0f,
                 ),
             )
         }
-        if (lit) {
+        if (frameLit) {
             pass.setLights(
                 floatArrayOf(_lightDirScratch[0], _lightDirScratch[1], _lightDirScratch[2]),
                 floatArrayOf(1f, 1f, 1f),
@@ -180,14 +194,43 @@ object HolmWgpuOhosBridge {
         } else {
             pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
+        val lastWant = _modelLastWantTex[handle] == true
+        val lastKey = _modelTexUploadKey[handle] ?: 0
+        when (
+            HolmModelPresentRules.baseColorAction(
+                wantTex = wantTex,
+                img = img,
+                lastWantTex = lastWant,
+                lastKey = lastKey,
+            )
+        ) {
+            HolmModelPresentRules.BaseColorAction.Upload -> {
+                if (img != null && pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                    _modelTexUploadKey[handle] = HolmModelPresentRules.texKey(img)
+                    _modelLastWantTex[handle] = true
+                }
+            }
+            HolmModelPresentRules.BaseColorAction.KeepResident -> {
+                _modelLastWantTex[handle] = true
+            }
+            HolmModelPresentRules.BaseColorAction.ClearIfNoImage -> {
+                pass.clearBaseColor()
+                _modelTexUploadKey.remove(handle)
+                _modelLastWantTex[handle] = false
+            }
+            HolmModelPresentRules.BaseColorAction.None -> {
+                _modelLastWantTex[handle] = false
+            }
+        }
         pass.setPlaying(playing)
         return pass.tick(dtSecs)
     }
 
     fun uploadModelMeshes(handle: Long, sessionId: Long): Boolean {
-        val snap = HolmOhosModelBridge.consumeSnapshot(sessionId)
-            ?: HolmOhosModelBridge.currentPacked(sessionId)
-            ?: return false
+        // PendingOnly：禁 currentPacked 回落（换模 parse 未完时灌旧 mesh 会锁死 modelMeshUploaded）
+        val snap = HolmModelPresentRules.takePendingOnly(
+            HolmOhosModelBridge.consumeSnapshot(sessionId),
+        ) ?: return false
         val pass = _models[handle]
         if (pass == null) {
             HolmOhosModelBridge.requeueSnapshot(sessionId, snap)
@@ -198,11 +241,15 @@ object HolmWgpuOhosBridge {
             HolmOhosModelBridge.requeueSnapshot(sessionId, snap)
             return false
         }
+        val mode = HolmOhosModelBridge.displayMode(sessionId)
+        pass.setDisplayMode(mode)
         val img = HolmOhosModelBridge.baseColorImage(sessionId)
-        if (HolmOhosModelBridge.useTexture(sessionId) && img != null) {
-            pass.setBaseColorRgba(img.rgba, img.width, img.height)
-        } else {
-            pass.clearBaseColor()
+        if (img != null) {
+            if (pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                _modelTexUploadKey[handle] = HolmModelPresentRules.texKey(img)
+                _modelLastWantTex[handle] =
+                    HolmModelPresentRules.wantTexture(HolmModelPresentRules.modeFromInt(mode), img)
+            }
         }
         return true
     }

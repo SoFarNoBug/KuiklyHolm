@@ -26,7 +26,8 @@
 | [07-p0-hard-problems.md](./07-p0-hard-problems.md) | Backdrop 等生死问题 |
 | [phases/Stage0.md](./phases/Stage0.md) | 历史选型门禁（身份段见 0007） |
 | [01-architecture.md](./01-architecture.md) | 四层栈；shader 契约；Kuikly 桥接 |
-| [02](./02-kuikly-integration.md)–[06](./06-implementation-roadmap.md) | 集成 / RHI / 场景 / 对拍 / 路线图（若与 00 冲突以 00/0007 为准） |
+| [02](./02-kuikly-integration.md)–[06](./06-implementation-roadmap.md) | 集成 / RHI / 场景 / 对拍 / 历史总路线（若与 00 冲突以 00/0007 为准） |
+| [08-model-showcase-roadmap.md](./08-model-showcase-roadmap.md) | Model 商品展示 + 互动（家具/玩具/打印件） |
 | [references/](./references/) | 证据与术语 |
 
 ## Agent 协议
@@ -53,6 +54,7 @@ Host / Kuikly 壳 + HolmSurface
 | 身份 | **通用渲染底座**（ADR 0007） |
 | 目标拆包 | ADR 0008：四端 Present 已对齐；Maven 独立坐标已发；**物理拆仓不做**（同仓） |
 | Model | ADR 0016–0021：最小 glTF 四端真画 + Draco + **贴图/MR（0021 已验收）** |
+| Model 展示路线 | [08](./08-model-showcase-roadmap.md)：换皮/线框 → picking/热点 → 多件；打印 STL 可选 |
 | Demo | 主推隧道 + `holm_model`；五席废弃叙事 |
 
 ## 修订
@@ -65,4 +67,5 @@ Host / Kuikly 壳 + HolmSurface
 | 2026-11-14 | 目标三包 + Provider（ADR 0008）；Demo 隧道优先 |
 | 2026-11-16 | 状态表对齐：Android+H5 三包已拆（关审查 r2 `P1-doc-drift`） |
 | 2026-12-02 | ADR 0021 Model 贴图/MR 四端验收；D15 锁定 |
+| 2026-12-02 | 新增 08 Model 商品展示路线图 |
 

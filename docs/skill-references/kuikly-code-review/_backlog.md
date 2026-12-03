@@ -8,6 +8,7 @@
 
 ## 候选
 
+- [ ] ADR 0022 热换皮：各端 Present 不得对 `Appearance.pack` 永久传 `null` override；世代变更须触发重 decode｜2026-12-03｜自评：已达标（holm-model-p0-showcase-r2；device-verify 仍开）
 - [ ] （r2）Model Present dirty 再 setBaseColor*：Android/H5 已落地｜2026-12-02｜自评：已达标（holm-model-texture-mr-r2）
 - [ ] （r2）GLES 四端贴图+MR：iOS/Ohos 本波已接线；真机未勾前不作观感通过｜2026-12-02｜自评：已达标·代码（holm-model-texture-mr-r2；device-verify 仍开）
 - [ ] iOS GLES 灌 baseColor 避免主线程对 KotlinByteArray 逐字节 getIndex；宜 bulk copy｜2026-12-02｜自评：未达标（holm-model-texture-mr-r2 P2）

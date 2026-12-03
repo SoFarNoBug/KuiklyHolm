@@ -75,6 +75,7 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
 @property (nonatomic, copy, nullable) KuiklyRenderCallback css_onPerf;
 @property (nonatomic, copy, nullable) KuiklyRenderCallback css_onShaderCompiled;
 - (void)holm_onTick:(CADisplayLink *)link;
+- (void)holm_syncGlesModelAppearanceFromBridge;
 @end
 
 @implementation KRHolmDisplayLinkProxy
@@ -179,6 +180,27 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
     if (_modelMode) {
         [self holm_attachModelContent];
     }
+}
+
+/** 对齐 Android `PROP_BRIDGE_MODEL_DISPLAY_MODE`：同 contentId 就地热切，勿因字符串相等短路。 */
+- (void)setCss_modelDisplayMode:(NSString *)css_modelDisplayMode {
+    (void)css_modelDisplayMode;
+    if (!_modelMode) {
+        return;
+    }
+    // Content 已在 Compose 侧 setDisplayMode；重 attach → 同 mesh 重 pack + pending snapshot
+    [self holm_attachModelContent];
+    [self holm_syncGlesModelAppearanceFromBridge];
+}
+
+/** solid 色随 mode 进 Content；再 attach 一次保证 GLES snapshot / wgpu pack 一致。 */
+- (void)setCss_modelSolidColor:(NSString *)css_modelSolidColor {
+    (void)css_modelSolidColor;
+    if (!_modelMode) {
+        return;
+    }
+    [self holm_attachModelContent];
+    [self holm_syncGlesModelAppearanceFromBridge];
 }
 
 - (void)setCss_contentKind:(NSString *)css_contentKind {
@@ -456,6 +478,52 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
     }
 }
 
+/**
+ * 对齐 Ohos 每帧 `modelDisplayMode`：GLES 不依赖 snapshot 才改 mode。
+ * PresentRules：wire 浅灰 / solid 用 solidColor / textured 用 packed color。
+ */
+- (void)holm_syncGlesModelAppearanceFromBridge {
+    if (!_glesModelHost || _modelSessionId == 0) {
+        return;
+    }
+    HolmDemoHolmIosModelBridge *bridge = HolmDemoHolmIosModelBridge.shared;
+    int32_t mode = [bridge displayModeSessionId:_modelSessionId];
+    [_glesModelHost holm_setDisplayMode:mode];
+    float r = 1.f;
+    float g = 1.f;
+    float b = 1.f;
+    float a = 1.f;
+    if (mode == 2) {
+        r = 0.75f;
+        g = 0.75f;
+        b = 0.78f;
+        a = 1.f;
+    } else if (mode == 1) {
+        HolmDemoKotlinFloatArray *solid = [bridge solidColorRgbaSessionId:_modelSessionId];
+        if (solid != nil && solid.size >= 4) {
+            r = [solid getIndex:0];
+            g = [solid getIndex:1];
+            b = [solid getIndex:2];
+            a = [solid getIndex:3];
+        } else {
+            // HolmModelContent.DEFAULT_SOLID_COLOR
+            r = 0.72f;
+            g = 0.72f;
+            b = 0.74f;
+            a = 1.f;
+        }
+    } else {
+        HolmDemoKotlinFloatArray *col = [bridge colorRgbaSessionId:_modelSessionId];
+        if (col != nil && col.size >= 4) {
+            r = [col getIndex:0];
+            g = [col getIndex:1];
+            b = [col getIndex:2];
+            a = [col getIndex:3];
+        }
+    }
+    [_glesModelHost holm_setColorR:r g:g b:b a:a];
+}
+
 - (void)holm_teardownModel {
     [self holm_teardownGlesModelOnly];
     [self holm_teardownModelWgpuOnly];
@@ -601,62 +669,12 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
         return;
     }
     HolmDemoHolmIosModelBridge *bridge = HolmDemoHolmIosModelBridge.shared;
-    HolmDemoHolmIosModelSnapshot *snap = [bridge consumeSnapshotSessionId:_modelSessionId];
-    if (!snap) {
-        return;
-    }
-    if (!_glesModelHost && _modelHandle == 0) {
-        // 无 Present 宿主：还回 pending，下帧再试（P2-consume-snap-no-host）
-        [bridge requeueSnapshotSessionId:_modelSessionId snapshot:snap];
-        return;
-    }
-    if (_glesModelHost) {
-        [_glesModelHost holm_uploadSnapshot:snap];
-        HolmDemoKotlinFloatArray *light = [bridge lightDirIntensitySessionId:_modelSessionId];
-        BOOL lit = light.size > 0 && [light getIndex:0] > 0.5f;
-        float lx = light.size > 1 ? [light getIndex:1] : 0.3f;
-        float ly = light.size > 2 ? [light getIndex:2] : 0.8f;
-        float lz = light.size > 3 ? [light getIndex:3] : 0.4f;
-        float inten = light.size > 4 ? [light getIndex:4] : 1.f;
-        [_glesModelHost holm_setLit:lit lightDirX:lx y:ly z:lz intensity:inten];
-        HolmDemoKotlinFloatArray *mr = [bridge materialFactorsSessionId:_modelSessionId];
-        float metallic = mr.size > 0 ? [mr getIndex:0] : 0.f;
-        float roughness = mr.size > 1 ? [mr getIndex:1] : 1.f;
-        [_glesModelHost holm_setMaterialMetallic:metallic roughness:roughness];
-        HolmDemoKotlinIntArray *texSize = [bridge baseColorSizeSessionId:_modelSessionId];
-        int32_t tw = texSize.size > 0 ? [texSize getIndex:0] : 0;
-        int32_t th = texSize.size > 1 ? [texSize getIndex:1] : 0;
-        HolmDemoKotlinByteArray *rgbaK = [bridge baseColorRgbaBytesSessionId:_modelSessionId];
-        if (tw > 0 && th > 0 && rgbaK != nil && rgbaK.size >= (int32_t)tw * th * 4) {
-            size_t nbytes = (size_t)tw * (size_t)th * 4u;
-            uint8_t *rgba = (uint8_t *)malloc(nbytes);
-            if (rgba) {
-                for (size_t i = 0; i < nbytes; i++) {
-                    rgba[i] = (uint8_t)[rgbaK getIndex:(int32_t)i];
-                }
-                [_glesModelHost holm_setBaseColorRgba:rgba width:tw height:th];
-                free(rgba);
-            } else {
-                [_glesModelHost holm_clearBaseColor];
-            }
-        } else {
-            [_glesModelHost holm_clearBaseColor];
-        }
-        if (!_readyFired) {
-            _readyFired = YES;
-            _blockedNotified = NO;
-            _pendingErrorCode = nil;
-            _pendingErrorMessage = nil;
-            _backendId = kHolmBackendGlesModel;
-            [self holm_fireReady];
-        }
-    } else if (_modelHandle != 0) {
-        // 与 Ohos 对齐：mesh + baseColor 同路径（勿只 setMeshes，否则 wgpu 无贴图）
+    if (_modelHandle != 0 && !_glesModelHost) {
+        // PendingOnly：upload 内部 consume；壳勿先吃掉（否则必 MODEL_MESH；对齐 Ohos）
         BOOL ok = [HolmDemoHolmWgpuIosBridge.shared uploadModelMeshesHandle:_modelHandle
                                                                  sessionId:_modelSessionId];
         if (!ok) {
-            [bridge requeueSnapshotSessionId:_modelSessionId snapshot:snap];
-            [self holm_fireError:@"MODEL_MESH" message:@"ModelPass uploadModelMeshes failed"];
+            // 无 pending / setMeshes 失败已 requeue → 下帧再试；勿刷红字
             return;
         }
         if (!_readyFired) {
@@ -668,6 +686,51 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
             _backendId = backend.length ? backend : @"wgpu-m0";
             [self holm_fireReady];
         }
+        return;
+    }
+    if (!_glesModelHost) {
+        return;
+    }
+    HolmDemoHolmIosModelSnapshot *snap = [bridge consumeSnapshotSessionId:_modelSessionId];
+    if (!snap) {
+        return;
+    }
+    [_glesModelHost holm_uploadSnapshot:snap];
+    [_glesModelHost holm_setDisplayMode:(int32_t)snap.displayMode];
+    HolmDemoKotlinFloatArray *light = [bridge lightDirIntensitySessionId:_modelSessionId];
+    BOOL lit = light.size > 0 && [light getIndex:0] > 0.5f;
+    float lx = light.size > 1 ? [light getIndex:1] : 0.3f;
+    float ly = light.size > 2 ? [light getIndex:2] : 0.8f;
+    float lz = light.size > 3 ? [light getIndex:3] : 0.4f;
+    float inten = light.size > 4 ? [light getIndex:4] : 1.f;
+    [_glesModelHost holm_setLit:lit lightDirX:lx y:ly z:lz intensity:inten];
+    HolmDemoKotlinFloatArray *mr = [bridge materialFactorsSessionId:_modelSessionId];
+    float metallic = mr.size > 0 ? [mr getIndex:0] : 0.f;
+    float roughness = mr.size > 1 ? [mr getIndex:1] : 1.f;
+    [_glesModelHost holm_setMaterialMetallic:metallic roughness:roughness];
+    // 有图则常驻灌入；无图勿 clear（solid/wire 热切保留 GPU 贴图，采样看 displayMode）
+    HolmDemoKotlinIntArray *texSize = [bridge baseColorSizeSessionId:_modelSessionId];
+    int32_t tw = texSize.size > 0 ? [texSize getIndex:0] : 0;
+    int32_t th = texSize.size > 1 ? [texSize getIndex:1] : 0;
+    HolmDemoKotlinByteArray *rgbaK = [bridge baseColorRgbaBytesSessionId:_modelSessionId];
+    if (tw > 0 && th > 0 && rgbaK != nil && rgbaK.size >= (int32_t)tw * th * 4) {
+        size_t nbytes = (size_t)tw * (size_t)th * 4u;
+        uint8_t *rgba = (uint8_t *)malloc(nbytes);
+        if (rgba) {
+            for (size_t i = 0; i < nbytes; i++) {
+                rgba[i] = (uint8_t)[rgbaK getIndex:(int32_t)i];
+            }
+            [_glesModelHost holm_setBaseColorRgba:rgba width:tw height:th];
+            free(rgba);
+        }
+    }
+    if (!_readyFired) {
+        _readyFired = YES;
+        _blockedNotified = NO;
+        _pendingErrorCode = nil;
+        _pendingErrorMessage = nil;
+        _backendId = kHolmBackendGlesModel;
+        [self holm_fireReady];
     }
 }
 
@@ -960,6 +1023,8 @@ static CGFloat HolmNormalizeRenderScale(CGFloat value) {
         }
         [self holm_consumeModelUploadIfAny];
         if (_glesModelHost) {
+            // 对齐 Ohos：每帧同步 displayMode（勿只靠 snapshot）
+            [self holm_syncGlesModelAppearanceFromBridge];
             HolmDemoKotlinFloatArray *light = [bridge lightDirIntensitySessionId:_modelSessionId];
             BOOL lit = light.size > 0 && [light getIndex:0] > 0.5f;
             float lx = light.size > 1 ? [light getIndex:1] : 0.3f;

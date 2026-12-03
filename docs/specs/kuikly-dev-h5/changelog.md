@@ -1,5 +1,10 @@
 # changelog · kuikly-dev-h5
 
+## 2026-12-03（坑沉淀 · Model / 8080）
+
+- [MODIFY] `runbook.md`：Model/`holm_model` 坑表（residency、热切、wasm stride、MSAA）；8080 `-102` 勿靠 agent 短命 `&`；改 wasm 须硬刷新
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：文档沉淀｜待批 0（已达标 0）
+
 ## 2026-12-02（验收 · H5 Model）
 
 - [NOTE] 用户确认四端验收通过（含 H5：Tokyo JPEG/Worker、wgpu 帧率、贴图色域对齐 GL）

@@ -182,7 +182,7 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 |---|---|
 | `null` / 空 | 清屏，**不**报错 |
 | `HolmShaderContent(source, vertexSource?, warpAmount?, scrollSpeed?)` | 片元。GL=Shadertoy **正文**；wgpu=WGSL（含 `@fragment fn fs_main`） |
-| `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）+ **贴图/MR**（ADR 0021，四端已验收）；H5 gl=`webgl-model`，wgpu=ModelPass |
+| `HolmModelContent.fromAssets` / `fromFileUri` / `fromBytes` | 最小 glTF；**四端真画**（ADR 0018/0019/0020）+ **贴图/MR**（ADR 0021）+ **展示 P0**（ADR 0022 displayMode/换皮/线框，四端已验收）；H5 gl=`webgl-model`，wgpu=ModelPass |
 
 `HolmModelContent`：默认 `orbitEnabled=true`（单指拖 yaw/pitch；**pitch 符号四端与 Android 同号**）；`setYaw` / `setPitch` 供业务自写手势；`setLights` 热更新灯光（不重载 glTF）；`lights` 空=unlit，上限 `HolmModelContent.MAX_LIGHTS`（8）。`setMetallic` / `setRoughness` 热覆盖 glb 因子（不重载）。资源：**不做 http**；先验 `assets/`，另有 `file://` 与 `ByteArray`。
 
@@ -190,11 +190,14 @@ Declarative 薄壳：`HolmSurfaceView` + `HolmSurfaceAttr` / `HolmSurfaceEvent`�
 
 - 整文件一份材质（`materials[0]`）：`baseColorFactor` + 可选 `baseColorTexture`（PNG/JPEG → RGBA）+ `metallicFactor` / `roughnessFactor`（缺省按 glTF：金属 1、粗糙 1）。
 - 解码在 `holm-gltf`：`GltfImageDecoders.setDefault(...)` 可替换默认解码器；**不**走 `HolmProviders`。
-- 显式 `solidColorRgba` → 整模单色，**不用贴图**。`albedoOverrideUri` **未实现**（勿依赖）。
-- `lights` 空：unlit = 贴图×factor（或 solid），**忽略** MR。有灯：最多 8 盏累加；BRDF 靠近 glTF metallic-roughness（四端同一伪代码）。
+- **展示模式（ADR 0022）**：`HolmModelDisplayMode` = `textured` / `solid` / `wireframe`（`setDisplayMode` 热切，不丢 orbit）。构造期 `solidColorRgba` 非 null → 首帧 `solid`。
+- **热换皮**：`setAlbedoOverrideUri` / `setAlbedoOverrideBytes`（构造期 `albedoOverrideUri` 作首帧等价）；仅 textured 生效；`null` 恢复 glb 贴图；不重载 mesh；失败 `MODEL_LOAD`。仅 PNG/JPEG；无 http。
+- 显式 solid 模式 → 整模单色、**不用贴图**。线框：barycentric 描边、强制 unlit、边色库内常量。
+- `lights` 空：unlit = 贴图×factor（或 solid），**忽略** MR。有灯：最多 8 盏累加；BRDF 靠近 glTF metallic-roughness（四端同一伪代码）。展厅预设：`HolmModelLightPresets.gallery` / `unlit`（纯数据，`setLights`）。
 - 有贴图引用但解码失败 / 非 PNG·JPEG / 无 UV → fail-loud（`MODEL_LOAD` / 解析异常），禁止静默素色冒充。
+- **加载**：同轨换模停上一帧；首进/切轨无旧帧清屏；**禁止**黄橙假色占位。
 - **色域**：GLES 对照为 `GL_RGBA`；wgpu ModelPass 用非 sRGB surface + `Rgba8Unorm` baseColor（对齐双轨观感；真线性 glTF 另单）。
-- **H5**：Worker 可回传 mesh + `textureBytes`；JPEG 主线程 `createImageBitmap`；Tokyo 等大 Draco+JPEG 资产已验收。
+- **H5**：Worker 可回传 mesh + `textureBytes`；JPEG 主线程 `createImageBitmap`；Tokyo 等大 Draco+JPEG 资产已验收；mode/albedo 热更须走 NVI bridge。
 
 **lit 伪代码（四端必须同构）**
 
@@ -331,7 +334,7 @@ fun HolmIsland(fs: String) {
 ```
 
 - GL 路径喂 **GLSL Shadertoy 正文**；wgpu 路径喂 **WGSL**（两端样本见 Demo `NeonTunnelShaders` 等）。
-- 完整双轨：`holmDemo` → page `holm_dualtrack`；Model：`holm_model`（四端 Present ADR 0018/0019/0020 + 贴图/MR ADR 0021 已验收）。
+- 完整双轨：`holmDemo` → page `holm_dualtrack`；Model：`holm_model`（四端 Present ADR 0018/0019/0020 + 贴图/MR 0021 + 展示 P0 0022 已验收）。
 
 ## 能力矩阵
 
@@ -359,6 +362,11 @@ wgpu 路径上各端**实际图形后端**（Vulkan / Metal / GLES / WebGPU…�
 | 只用 Shader 却引 `:holm-gltf` | 包体变大 | Model 可选依赖；Shader 宿主可不引 |
 | H5 Tokyo 卡死 / wgpu ~1s/帧 | 主线程 JPEG 同步解码或每帧 `contentHashCode` | 用现网 Worker+`createImageBitmap`；texKey 身份哈希（ADR 0021） |
 | wgpu Model 比 GL 明显偏暗 | ModelPass 曾优先 sRGB + `UnormSrgb` | 对齐 GLES：非 sRGB surface + `Rgba8Unorm`；须重编 native/wasm |
+| gl↔wgpu 切回 wgpu 纯色 | Pass 重建后贴图 residency key 未清 | destroy/create 时 `invalidateModelTexResidency()` |
+| H5 贴图/纯色/线框热切无效 | contentId 每帧换新或 bridge 顺序错 | 稳定 contentId；Model 先 bridge 后 contentId；见 H5 runbook |
+| 改 ModelPass 后 H5 仍旧行为 | 旧 wasm / 强缓存 | `build-wasm` 同步 `h5App/.../kmp-wgpu-native` 后**硬刷新** |
+| wgpu 线框比 GL 糊 | WebGL MSAA vs wgpu `sample_count=1` | ModelPass 4x MSAA resolve；对齐观感优先 MSAA 而非 fwidth |
+| 切 mode/换模又各端修一遍 | Present 策略散落 | 一律走 `HolmModelPresentRules`；mesh **PendingOnly**；solid/wire 禁 clear 驻留贴图 |
 | 列表里挂多岛实时泵 | 掉帧 / 耗电 | 局部少岛；列表默认禁实时重岛 |
 | 无窗口 GPGPU 塞进 Holm | API 不对口 | 直接用 kmp-wgpu Headless |
 | 把系统玻璃当 Holm 完成 | 验收争议 | 非目标；勿冒充四端一致底座 |

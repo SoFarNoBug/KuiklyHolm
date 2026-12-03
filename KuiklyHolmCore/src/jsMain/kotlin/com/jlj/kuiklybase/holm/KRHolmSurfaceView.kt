@@ -1,6 +1,7 @@
 package com.jlj.kuiklybase.holm
 
 import com.jlj.kuiklybase.holm.gltf.GltfDocument
+import com.jlj.kuiklybase.holm.gltf.GltfImage
 import com.tencent.kuikly.core.render.web.export.IKuiklyRenderViewExport
 import com.tencent.kuikly.core.render.web.ktx.KuiklyRenderCallback
 import kotlinx.browser.document
@@ -35,6 +36,9 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
     private var _bridgeModelPitch: Float = 0f
     private var _bridgeModelLightsRaw: String = ""
     private var _bridgeModelSolidRaw: String = ""
+    private var _bridgeModelDisplayMode: String = "textured"
+    private var _bridgeModelAlbedoUri: String = ""
+    private var _bridgeModelAlbedoBytesB64: String = ""
     /** H5 双包 fromBytes：Base64 过 NVI（Demo 主路径仍用 asset）。 */
     private var _bridgeModelBytesB64: String = ""
     private var _fragmentShader: String = ""
@@ -81,8 +85,11 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
     private var _modelPass: HolmModelPass? = null
     private var _modelPacked: HolmModelMeshUpload.Packed? = null
     private var _lastModelDoc: GltfDocument? = null
+    private var _lastAlbedoImage: GltfImage? = null
+    private var _lastAlbedoGeneration: Int = -1
     /** wgpu baseColor 上传世代（审查 P2-wgpu-basecolor-reupload-per-frame）。 */
     private var _modelBaseColorUploadKey: Int = Int.MIN_VALUE
+    private var _modelLastWantTex: Boolean = false
     private var _modelYaw: Float = 0.4f
     private var _modelPitch: Float = 0.3f
     private val _modelMvp = FloatArray(16)
@@ -194,6 +201,42 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                 }
                 true
             }
+
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_DISPLAY_MODE -> {
+                // 对齐 Android：已 Present 则必热切（勿因字符串相等短路；H5 双包无共享 Registry）
+                val next = propValue.toString()
+                _bridgeModelDisplayMode = next
+                if (_modelMode && _modelPacked != null && _lastModelDoc != null) {
+                    applyModelAppearanceHot()
+                } else {
+                    applyModelFromBridgeOrRegistry()
+                }
+                true
+            }
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_ALBEDO_URI -> {
+                val next = propValue.toString()
+                if (next != _bridgeModelAlbedoUri) {
+                    _bridgeModelAlbedoUri = next
+                    if (_modelMode && _modelPacked != null && _lastModelDoc != null) {
+                        applyModelAppearanceHot()
+                    } else {
+                        applyModelFromBridgeOrRegistry()
+                    }
+                }
+                true
+            }
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_ALBEDO_BYTES_B64 -> {
+                val next = propValue.toString()
+                if (next != _bridgeModelAlbedoBytesB64) {
+                    _bridgeModelAlbedoBytesB64 = next
+                    if (_modelMode && _modelPacked != null && _lastModelDoc != null) {
+                        applyModelAppearanceHot()
+                    } else {
+                        applyModelFromBridgeOrRegistry()
+                    }
+                }
+                true
+            }
             HolmSurfaceAttr.PROP_BRIDGE_MODEL_BYTES_B64 -> {
                 val next = propValue.toString()
                 if (next != _bridgeModelBytesB64) {
@@ -280,6 +323,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                     if (_modelMode) {
                         val content = _modelContent
                         if (content != null) {
+                            // 切轨重建 Pass：作废贴图 residency，避免白 1×1 被 key 命中跳过灌图
+                            invalidateModelTexResidency()
                             enterModelPresentMode(content)
                             _modelPacked?.let { packed ->
                                 if (HolmExecutor.isWgpu(_executor)) {
@@ -393,17 +438,23 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
             else -> "b:${bytesB64.length}:${bytesB64.hashCode()}"
         }
         val lights = HolmModelNviCodec.decodeLights(_bridgeModelLightsRaw)
-        // 同源且已有网格：只热更灯/色/轨道，禁止整模重载（Unlit/Lit 否则 Tokyo 卡顿）
+        // 同源且已有网格：只热更灯/色/mode/轨道，禁止整模重载（Unlit/Lit 否则 Tokyo 卡顿）
         if (
             _modelMode &&
             sourceKey.isNotEmpty() &&
             sourceKey == _modelLoadedSource &&
             _modelPacked != null
         ) {
+            val mode = HolmModelDisplayMode.fromWire(_bridgeModelDisplayMode)
+            if (_lastModelDoc != null && _modelContent?.displayMode != mode) {
+                applyModelAppearanceHot()
+            }
             applyModelBridgeOrbitLightsOnly()
             return
         }
         val color = HolmModelNviCodec.decodeColor(_bridgeModelSolidRaw)
+        val mode = HolmModelDisplayMode.fromWire(_bridgeModelDisplayMode)
+        val albedoUri = _bridgeModelAlbedoUri.trim().ifEmpty { null }
         val content = when {
             asset.isNotEmpty() -> HolmModelContent.fromAssets(
                 path = asset,
@@ -412,6 +463,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                 orbitEnabled = _bridgeModelOrbit,
                 yaw = _bridgeModelYaw,
                 pitch = _bridgeModelPitch,
+                displayMode = mode,
+                albedoOverrideUri = albedoUri,
             )
             fileUri.isNotEmpty() -> HolmModelContent.fromFileUri(
                 uri = fileUri,
@@ -420,6 +473,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                 orbitEnabled = _bridgeModelOrbit,
                 yaw = _bridgeModelYaw,
                 pitch = _bridgeModelPitch,
+                displayMode = mode,
+                albedoOverrideUri = albedoUri,
             )
             else -> {
                 val decoded = HolmModelNviCodec.decodeBytesB64(bytesB64)
@@ -431,8 +486,16 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                     orbitEnabled = _bridgeModelOrbit,
                     yaw = _bridgeModelYaw,
                     pitch = _bridgeModelPitch,
+                    displayMode = mode,
+                    albedoOverrideUri = albedoUri,
                 )
             }
+        }.also { c ->
+            val b64 = _bridgeModelAlbedoBytesB64.trim()
+            if (b64.isNotEmpty()) {
+                HolmModelNviCodec.decodeBytesB64(b64)?.let { c.setAlbedoOverrideBytes(it) }
+            }
+            c.setDisplayMode(mode)
         }
         _modelMode = true
         beginModelPresent(content)
@@ -450,8 +513,25 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         val lights = HolmModelNviCodec.decodeLights(_bridgeModelLightsRaw)
         content.setLights(lights)
         content.setOrbitEnabled(_bridgeModelOrbit)
-        // solid 热更：就地改 packed.color（勿吞进同源 return）
+        val mode = HolmModelDisplayMode.fromWire(_bridgeModelDisplayMode)
+        content.setDisplayMode(mode)
+        val solid = HolmModelNviCodec.decodeColor(_bridgeModelSolidRaw)
+        if (solid != null) {
+            content.setSolidColor(solid)
+        } else if (mode != HolmModelDisplayMode.SOLID) {
+            content.setSolidColor(null)
+        }
+        // mode 变了须重 pack（useTexture/solid 色）；灯轨热更勿整模重载
         val packed = _modelPacked
+        val wantTex = mode == HolmModelDisplayMode.TEXTURED
+        val needRepack =
+            _lastModelDoc != null &&
+                packed != null &&
+                (wantTex != packed.useTexture || mode == HolmModelDisplayMode.SOLID)
+        if (needRepack) {
+            applyModelAppearanceHot()
+            return
+        }
         if (packed != null) {
             applySolidColorToPacked(packed)
         }
@@ -463,10 +543,69 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                     content.metallicOverride ?: packed.metallic,
                     content.roughnessOverride ?: packed.roughness,
                 )
+                _modelRenderer?.setDisplayMode(content.displayMode)
             }
             _modelRenderer?.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
         } else {
             _modelPass?.let { pushModelFrameToPass(it) }
+        }
+    }
+
+    /** mode / solid / albedo 热更：同资产不重 parse；albedo URI 异步 fetch 后 pack。 */
+    private fun applyModelAppearanceHot() {
+        val doc = _lastModelDoc ?: return
+        val content = _modelContent ?: return
+        content.setDisplayMode(HolmModelDisplayMode.fromWire(_bridgeModelDisplayMode))
+        val solid = HolmModelNviCodec.decodeColor(_bridgeModelSolidRaw)
+        if (solid != null) content.setSolidColor(solid)
+        val albedoUri = _bridgeModelAlbedoUri.trim()
+        val prevUri = content.albedoOverrideUri.orEmpty()
+        if (albedoUri != prevUri) {
+            if (albedoUri.isEmpty()) {
+                content.setAlbedoOverrideUri(null)
+            } else {
+                content.setAlbedoOverrideUri(albedoUri)
+            }
+        }
+        val b64 = _bridgeModelAlbedoBytesB64.trim()
+        if (b64.isNotEmpty()) {
+            HolmModelNviCodec.decodeBytesB64(b64)?.let { content.setAlbedoOverrideBytes(it) }
+        }
+        val needAlbedoReload = content.albedoGeneration != _lastAlbedoGeneration
+        if (!needAlbedoReload) {
+            commitModelAppearance(content, doc, _lastAlbedoImage)
+            return
+        }
+        HolmJsModelPresenter.resolveAlbedo(content).then { albedo ->
+            if (!_modelMode || _lastModelDoc !== doc) return@then
+            _lastAlbedoImage = albedo
+            _lastAlbedoGeneration = content.albedoGeneration
+            commitModelAppearance(content, doc, albedo)
+        }.catch { err ->
+            if (!_modelMode) return@catch
+            val msg = (err as? Throwable)?.message ?: err?.toString() ?: "albedo failed"
+            fireError("MODEL_LOAD", msg)
+        }
+    }
+
+    private fun commitModelAppearance(
+        content: HolmModelContent,
+        doc: GltfDocument,
+        albedo: GltfImage?,
+    ) {
+        val packed = HolmModelAppearance.pack(doc, content, albedo)
+        _modelPacked = packed
+        _modelBaseColorUploadKey = Int.MIN_VALUE
+        if (HolmExecutor.isWgpu(_executor)) {
+            _modelPass?.let { pass ->
+                pass.setMeshes(packed.verts, packed.indices)
+                pass.setDisplayMode(HolmModelAppearance.modeInt(content.displayMode))
+                pushModelFrameToPass(pass)
+            }
+        } else {
+            _modelRenderer?.setDisplayMode(content.displayMode)
+            _modelRenderer?.setAppearance(packed.color, content.lights)
+            _modelRenderer?.uploadPacked(packed)
         }
     }
 
@@ -500,6 +639,9 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         _modelContent = content
         // 同岛切资产：须再发 onReady（Demo 会先把文案打回 waiting…）
         _readyFired = false
+        if (_modelPacked != null) {
+            _modelRenderer?.beginHoldForReload()
+        }
         HolmJsModelPresenter.attach(this, content)
     }
 
@@ -1667,7 +1809,7 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
             startModelWgpuPass()
         } else {
             if (stayOnWebGl) {
-                val color = content.solidColorRgba ?: floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+                val color = content.solidColorRgba ?: HolmModelContent.DEFAULT_SOLID_COLOR
                 _modelRenderer?.setAppearance(color, content.lights)
                 _modelRenderer?.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
                 return
@@ -1697,14 +1839,6 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         if (!_modelMode) return
         _modelContent = content
         _lastModelDoc = doc
-        val packed = HolmModelMeshUpload.pack(
-            doc,
-            content.solidColorRgba,
-            content.metallicOverride,
-            content.roughnessOverride,
-        )
-        _modelPacked = packed
-        _modelBaseColorUploadKey = Int.MIN_VALUE
         val asset = content.assetPath?.trim().orEmpty()
         val fileUri = content.fileUri?.trim().orEmpty()
         val bytesB64 = _bridgeModelBytesB64.trim()
@@ -1717,28 +1851,31 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
             contentBytes != null -> "b:${contentBytes.size}"
             else -> ""
         }
-        if (HolmExecutor.isWgpu(_executor)) {
-            val pass = _modelPass
-            if (pass != null) {
-                pass.setMeshes(packed.verts, packed.indices)
-                pushModelFrameToPass(pass)
+        val gen = content.albedoGeneration
+        HolmJsModelPresenter.resolveAlbedo(content)
+            .then { albedo ->
+                if (!_modelMode || _lastModelDoc !== doc) return@then
+                _lastAlbedoImage = albedo
+                _lastAlbedoGeneration = gen
+                commitModelAppearance(content, doc, albedo)
+                _modelRenderer?.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
+                _modelBaseColorUploadKey = Int.MIN_VALUE
                 _readyFired = true
                 fireReady()
             }
-        } else {
-            _modelRenderer?.setAppearance(packed.color, content.lights)
-            _modelRenderer?.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
-            _modelRenderer?.uploadPacked(packed)
-            // 切资产后 Demo 会先把文案打回 waiting…；同岛热换也必须再发 onReady
-            _readyFired = true
-            fireReady()
-        }
+            .catch { err ->
+                if (!_modelMode) return@catch
+                val msg = (err as? Throwable)?.message ?: err?.toString() ?: "albedo failed"
+                onModelLoadFailed("MODEL_LOAD", msg)
+            }
     }
 
     internal fun onModelLoadFailed(code: String, message: String) {
         fireError(code, message)
         _modelPacked = null
         _lastModelDoc = null
+        _lastAlbedoImage = null
+        _lastAlbedoGeneration = -1
         _modelBaseColorUploadKey = Int.MIN_VALUE
         if (HolmExecutor.isWgpu(_executor)) {
             _modelPass?.setMeshes(FloatArray(0), IntArray(0))
@@ -1757,6 +1894,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         _modelContent = null
         _modelPacked = null
         _lastModelDoc = null
+        _lastAlbedoImage = null
+        _lastAlbedoGeneration = -1
         _modelBaseColorUploadKey = Int.MIN_VALUE
         _modelLoadedSource = ""
         detachModelPointer()
@@ -1807,8 +1946,21 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         renderer.lightsProvider = { _modelContent?.lights.orEmpty() }
         renderer.metallicProvider = { _modelContent?.metallicOverride }
         renderer.roughnessProvider = { _modelContent?.roughnessOverride }
+        renderer.modeProvider = {
+            _modelContent?.displayMode ?: HolmModelDisplayMode.TEXTURED
+        }
+        // 仅 SOLID 覆盖色；textured/wire 保持 packed 色，禁止每帧打成 DEFAULT 灰白
+        renderer.colorProvider = {
+            val c = _modelContent
+            if (c?.displayMode == HolmModelDisplayMode.SOLID) {
+                c.solidColorRgba ?: HolmModelContent.DEFAULT_SOLID_COLOR
+            } else {
+                null
+            }
+        }
         _modelRenderer = renderer
-        val color = _modelContent?.solidColorRgba ?: floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+        renderer.setDisplayMode(_modelContent?.displayMode ?: HolmModelDisplayMode.TEXTURED)
+        val color = _modelContent?.solidColorRgba ?: HolmModelContent.DEFAULT_SOLID_COLOR
         renderer.setAppearance(color, _modelContent?.lights.orEmpty())
         val packedMr = _modelPacked
         if (packedMr != null) {
@@ -1882,6 +2034,8 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
                     return@createModelPass
                 }
                 _modelPass = pass
+                // 新 Pass 默认白 1×1；强制灌贴图（勿沿用上个 Pass 的 upload key）
+                invalidateModelTexResidency()
                 _canvasContextKind = "webgpu"
                 val backend = pass.backendId()
                 _backend = if (backend.isNotBlank()) backend else HolmExecutor.BACKEND_WGPU_M0
@@ -1932,7 +2086,22 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         } else {
             floatArrayOf(0.3f, 0.8f, 0.4f)
         }
-        pass.setFrame(_modelMvp, packed.color, lit, lightDir)
+        val mode = content?.displayMode ?: HolmModelDisplayMode.TEXTURED
+        val img = packed.baseColorImage
+            ?: _lastAlbedoImage
+            ?: _lastModelDoc?.baseColorImage
+        val wantTex = HolmModelPresentRules.wantTexture(mode, img)
+        pass.setDisplayMode(HolmModelAppearance.modeInt(mode))
+        val frameColor = FloatArray(4)
+        HolmModelPresentRules.fillDrawColor(
+            out = frameColor,
+            mode = mode,
+            packedColor = packed.color,
+            solidColor = content?.solidColorRgba,
+            intensity = 1f,
+        )
+        val frameLit = HolmModelPresentRules.frameLit(mode, lit)
+        pass.setFrame(_modelMvp, frameColor, frameLit, lightDir)
         val metallic = content?.metallicOverride ?: packed.metallic
         val roughness = content?.roughnessOverride ?: packed.roughness
         pass.setMaterial(metallic, roughness)
@@ -1942,6 +2111,7 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
             packed.center[0] + eyeDist * cy * kotlin.math.sin(_modelYaw.toDouble()).toFloat(),
             packed.center[1] + eyeDist * kotlin.math.sin(_modelPitch.toDouble()).toFloat(),
             packed.center[2] + eyeDist * cy * kotlin.math.cos(_modelYaw.toDouble()).toFloat(),
+            if (wantTex) 1f else 0f,
         )
         pass.setEye(eye)
         val n = lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
@@ -1963,22 +2133,38 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         } else {
             pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
-        val img = packed.baseColorImage
-        // JS 无 System.identityHashCode；ByteArray.hashCode() 为身份哈希 O(1)。
-        // 勿 contentHashCode——Tokyo 等大贴图每帧全量哈希会卡死（~1s/帧）
-        val texKey = if (packed.useTexture && img != null) {
-            31 * img.width + 37 * img.height + img.rgba.hashCode()
-        } else {
-            0
-        }
-        if (texKey != _modelBaseColorUploadKey) {
-            _modelBaseColorUploadKey = texKey
-            if (img != null && texKey != 0) {
-                pass.setBaseColorRgba(img.rgba, img.width, img.height)
-            } else {
-                pass.clearBaseColor()
+        val idHash = if (img != null) img.rgba.hashCode() else 0
+        val composedKey =
+            if (img != null) HolmModelPresentRules.texKey(img) + 17 * idHash else 0
+        var texResident = !wantTex
+        when (
+            HolmModelPresentRules.baseColorAction(
+                wantTex = wantTex,
+                img = img,
+                lastWantTex = _modelLastWantTex,
+                lastKey = _modelBaseColorUploadKey,
+                texKeyIdentity = idHash,
+            )
+        ) {
+            HolmModelPresentRules.BaseColorAction.Upload -> {
+                if (img != null && pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                    _modelBaseColorUploadKey = composedKey
+                    texResident = true
+                }
             }
+            HolmModelPresentRules.BaseColorAction.KeepResident -> {
+                texResident = true
+            }
+            HolmModelPresentRules.BaseColorAction.ClearIfNoImage -> {
+                if (_modelBaseColorUploadKey != 0 && _modelBaseColorUploadKey != Int.MIN_VALUE) {
+                    pass.clearBaseColor()
+                    _modelBaseColorUploadKey = 0
+                }
+            }
+            HolmModelPresentRules.BaseColorAction.None -> Unit
         }
+        pass.setUseTexture(wantTex && texResident)
+        _modelLastWantTex = wantTex && texResident
     }
 
     private fun startModelWgpuLoop() {
@@ -2094,11 +2280,22 @@ class KRHolmSurfaceView : IKuiklyRenderViewExport {
         renderer?.destroy()
     }
 
+    /**
+     * ModelPass 实例级贴图 residency 作废（对齐 Android）。
+     * webgl↔wgpu 重建 Pass 后若仍命中旧 upload key，会跳过 setBaseColorRgba → 白 1×1 纯色。
+     */
+    private fun invalidateModelTexResidency() {
+        _modelBaseColorUploadKey = Int.MIN_VALUE
+    }
+
     private fun destroyModelWgpu() {
         stopModelWgpuLoop()
         val pass = _modelPass
         _modelPass = null
         pass?.destroy()
+        if (pass != null) {
+            invalidateModelTexResidency()
+        }
     }
 
     private fun attachModelPointer() {

@@ -54,6 +54,7 @@ typedef int (*HolmOhosModelCopyMeshFn)(int64_t sessionId, float *verts, int32_t 
                                       float *center3, float *radius, float *color4, float *yaw, float *pitch);
 typedef void (*HolmOhosModelFillLightFn)(int64_t sessionId, float *out5);
 typedef void (*HolmOhosModelFillMaterialFn)(int64_t sessionId, float *out2);
+typedef int (*HolmOhosModelDisplayModeFn)(int64_t sessionId);
 typedef void (*HolmOhosModelPeekBaseColorFn)(int64_t sessionId, int32_t *outW, int32_t *outH, int32_t *outBytes,
                                             int32_t *outUseTex);
 typedef int (*HolmOhosModelCopyBaseColorFn)(int64_t sessionId, uint8_t *rgba, int32_t cap, int32_t *outW,
@@ -96,6 +97,7 @@ struct HolmOhosBridgeApi {
     HolmOhosModelCopyMeshFn modelCopyMesh;
     HolmOhosModelFillLightFn modelFillLight;
     HolmOhosModelFillMaterialFn modelFillMaterial;
+    HolmOhosModelDisplayModeFn modelDisplayMode;
     HolmOhosModelPeekBaseColorFn modelPeekBaseColor;
     HolmOhosModelCopyBaseColorFn modelCopyBaseColor;
 };

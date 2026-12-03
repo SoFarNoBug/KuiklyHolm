@@ -67,6 +67,7 @@ node static_server/serve/index.js
 |---|---|
 | Demo / Core common 或 js 逻辑 | `packLocalJsBundleDebug`，并**重启** 8083（或确认 serve 读到新文件） |
 | `h5App` 宿主 / `webpack.config.d` | 重启 `jsBrowserDevelopmentRun`（config.d **不会**热更新） |
+| `kmp-wgpu-native` ModelPass / wasm | `kmp-wgpu-native/build-wasm.sh`（`HOLM_H5_RES=…/h5App/.../kmp-wgpu-native`）后**硬刷新**；必要时重启 8080 |
 | `src/.../assets` 样例图 | `copyAssetsToWebpackDevServer` |
 | 仅 `index.html` | 一般 `jsProcessResources` 后刷新即可；不保险时重启 webpack |
 
@@ -119,10 +120,23 @@ node static_server/serve/index.js
 | `#root` 空、无 UI | Network：`libpag` / 外链是否 Pending | 去掉或本地化阻塞脚本；保证 `h5App.js` 能执行 |
 | Console：`registerCallNative` / `nvi` undefined | `h5App.js` 是否仍为 UMD（头尾含 `webpackUniversalModuleDefinition`） | 确认存在 `webpack.config.d/output.js` 并**重启** webpack |
 | 8080 200 但仍空 | 8083 的 `nativevue2.js` 是否 200、体积是否数 MB | 重跑 pack；看 serve 启动日志解析到的目录 |
+| `ERR_CONNECTION_REFUSED` / `-102` · 8080 | `lsof -nP -iTCP:8080 -sTCP:LISTEN`；`/tmp/holm_h5_8080.log` | webpack 已死。**勿**用会随 agent shell 收尾的普通 `&`；用独立终端/`nohup` 跑 `jsBrowserDevelopmentRun`。宣称起服前用**浏览器打开**确认，勿只靠 curl |
 | pack 卡在 Yarn | GitHub 超时 | `node static_server/fetch-yarn-ivy.js` 后再 pack |
 | 改了 config.d 无效 | 旧 webpack 进程仍在 | 杀 8080 占用进程后重跑 `jsBrowserDevelopmentRun` |
 | `Cannot expand ZIP … kotlin_resources.zip` | 缓存里的 zip 实为反爬 HTML，或真损坏 | 见下节；**勿只删了再 `--refresh-dependencies`**（会再下到 HTML） |
-| Runtime 岛黑屏 / 深蓝清屏，Lite 正常 | 坏 WGSL 编译失败未接 onError（旧 wasm）或业务未看错误条 | 先看页内 `onError SHADER_CUSTOM` / `WGPU_*`；改 `kmp-wgpu-native` 后须重跑 `kmp-wgpu-native/build-wasm.ps1` 再 pack H5 |
+| Runtime 岛黑屏 / 深蓝清屏，Lite 正常 | 坏 WGSL 编译失败未接 onError（旧 wasm）或业务未看错误条 | 先看页内 `onError SHADER_CUSTOM` / `WGPU_*`；改 `kmp-wgpu-native` 后须重跑 `build-wasm` 同步 `h5App/.../kmp-wgpu-native` 后**硬刷新** |
+
+## Model / `holm_model` 坑（2026-12-03）
+
+入口：`http://localhost:8080/?page_name=holm_model`（须 **8080 + 8083**）。
+
+| 现象 | 根因 | 处理 |
+|---|---|---|
+| gl↔wgpu 切回 wgpu 变纯色（白/灰） | Pass 重建后 residency key 仍命中旧 Pass → 跳过 `setBaseColor` | destroy/create Pass 时 `invalidateModelTexResidency()`（Android / H5 已修） |
+| Ohos/各端 mode·换模又复发 | Present 策略散落 | 统一 `HolmModelPresentRules`：PendingOnly mesh、禁 clear 驻留、升沿灌图 |
+| 贴图 / 纯色 / 线框热切无效 | `HolmContentRegistry.register` 每次 viewUpdate 换 contentId；或 bridge 晚于 contentId | 同实例稳定 id；Model 先 bridge（含 displayMode）再 contentId；`modelAppearanceNonce` |
+| Console：`verts must be interleaved…` / 旧 stride | 入仓 wasm 落后于 `model_pass.rs`（曾 `%8` vs `%11`） | `build-wasm.sh` → 同步 `h5App/.../kmp-wgpu-native` → **硬刷新**（必要时重启 8080） |
+| wgpu 线框明显比 WebGL 糊 | WebGL `antialias:true`；ModelPass 曾 `sample_count=1` | ModelPass **4x MSAA** + resolve 到 swapchain（勿先改 fwidth）；须重编 wasm |
 
 ### compose-js `kotlin_resources.zip`（pack / webpack 失败）
 

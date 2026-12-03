@@ -372,11 +372,12 @@ struct ModelMeshCpuPayload {
     int32_t outI = 0;
     float center3[3] = {0, 0, 0};
     float radius = 1.f;
-    float color4[4] = {0.85f, 0.55f, 0.25f, 1.f};
+    float color4[4] = {0.72f, 0.72f, 0.74f, 1.f};
     float yaw = 0.4f;
     float pitch = 0.3f;
     float light[5] = {0, 0.3f, 0.8f, 0.4f, 1.f};
     float material[2] = {0.f, 1.f};
+    int32_t displayMode = 0;
     int32_t texW = 0;
     int32_t texH = 0;
     bool useTex = false;
@@ -412,6 +413,16 @@ bool FetchModelMeshCpu(HolmXcIsland &island, ModelMeshCpuPayload &out)
     }
     if (Bridge().modelFillMaterial != nullptr) {
         Bridge().modelFillMaterial(island.modelSessionId, out.material);
+    }
+    out.displayMode = 0;
+    if (Bridge().modelDisplayMode != nullptr) {
+        out.displayMode = Bridge().modelDisplayMode(island.modelSessionId);
+        if (out.displayMode < 0) {
+            out.displayMode = 0;
+        }
+        if (out.displayMode > 2) {
+            out.displayMode = 2;
+        }
     }
     out.useTex = false;
     out.rgba.clear();
@@ -452,10 +463,10 @@ void ApplyModelMeshToGles(HolmXcIsland &island, const ModelMeshCpuPayload &paylo
     HolmXcModelGlSetLit(island.modelGl, payload.light[0] > 0.5f, payload.light[1], payload.light[2], payload.light[3],
                         payload.light[4]);
     HolmXcModelGlSetMaterial(island.modelGl, payload.material[0], payload.material[1]);
-    if (payload.useTex && payload.texW > 0 && payload.texH > 0 && !payload.rgba.empty()) {
+    HolmXcModelGlSetDisplayMode(island.modelGl, payload.displayMode);
+    // 有图则常驻灌入；无图勿 clear（solid/wire 热切保留 GPU 贴图，采样看 displayMode）
+    if (payload.texW > 0 && payload.texH > 0 && !payload.rgba.empty()) {
         HolmXcModelGlSetBaseColor(island.modelGl, payload.rgba.data(), payload.texW, payload.texH);
-    } else {
-        HolmXcModelGlClearBaseColor(island.modelGl);
     }
 }
 
@@ -529,8 +540,10 @@ void TryCompleteModelPresent(HolmXcIsland &island, void *window, std::unique_loc
         }
         island.modelHandle = static_cast<uint64_t>(handle);
         if (Bridge().uploadModelMeshes != nullptr) {
-            Bridge().uploadModelMeshes(handle, island.modelSessionId);
-            island.modelMeshUploaded = true;
+            // 仅成功灌 pending 才置位；失败保持 false，OnFrame 继续重试
+            if (Bridge().uploadModelMeshes(handle, island.modelSessionId) == 1) {
+                island.modelMeshUploaded = true;
+            }
         }
         char backend[64] = {0};
         if (Bridge().backendIdModel != nullptr) {
@@ -848,7 +861,7 @@ void OnFramePump(OH_NativeXComponent *component, uint64_t timestamp, uint64_t /*
                 Bridge().tickModelFrame == nullptr) {
                 return;
             }
-            // uploadModelMeshes 含 Bridge，必须持锁
+            // PendingOnly：upload==1 才置位；换模后 flag 已清，parse 未完返回 0 则下帧再试
             if (!cur->modelMeshUploaded && Bridge().uploadModelMeshes != nullptr) {
                 if (Bridge().uploadModelMeshes(static_cast<int64_t>(cur->modelHandle), cur->modelSessionId) == 1) {
                     cur->modelMeshUploaded = true;
@@ -900,6 +913,9 @@ void OnFramePump(OH_NativeXComponent *component, uint64_t timestamp, uint64_t /*
                 float mr[2] = {0.f, 1.f};
                 Bridge().modelFillMaterial(cur->modelSessionId, mr);
                 HolmXcModelGlSetMaterial(cur->modelGl, mr[0], mr[1]);
+            }
+            if (Bridge().modelDisplayMode != nullptr && cur->modelSessionId != 0) {
+                HolmXcModelGlSetDisplayMode(cur->modelGl, Bridge().modelDisplayMode(cur->modelSessionId));
             }
             const float aspect = static_cast<float>(cur->modelGl.viewW) /
                                  static_cast<float>(std::max(1, cur->modelGl.viewH));

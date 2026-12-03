@@ -12,14 +12,13 @@ import java.nio.IntBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * @CreateDate: 2026/11/18
  * @Author: jlj
- * @Description: Android GLES Model Present：baseColor 贴图 + 最多 8 灯 glTF-like MR（ADR 0021）。
+ * @Description: Android GLES Model Present：贴图/MR/展示模式/线框（ADR 0021/0022）。
  */
 internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
     private var _program: Int = 0
@@ -27,6 +26,7 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
     private var _uColor: Int = -1
     private var _uLit: Int = -1
     private var _uUseTex: Int = -1
+    private var _uMode: Int = -1
     private var _uMetallic: Int = -1
     private var _uRoughness: Int = -1
     private var _uLightCount: Int = -1
@@ -38,26 +38,26 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
     private var _aPos: Int = -1
     private var _aNrm: Int = -1
     private var _aUv: Int = -1
+    private var _aBary: Int = -1
 
     private var _width: Int = 1
     private var _height: Int = 1
     private var _yaw: Float = 0.4f
     private var _pitch: Float = 0.3f
     private var _orbitEnabled: Boolean = true
-    private var _color: FloatArray = floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+    private var _color: FloatArray = HolmModelContent.DEFAULT_SOLID_COLOR.copyOf(4)
     private var _lights: List<HolmModelLight> = emptyList()
     private var _metallic: Float = 1f
     private var _roughness: Float = 1f
     private var _useTex: Boolean = false
+    private var _mode: HolmModelDisplayMode = HolmModelDisplayMode.TEXTURED
     private var _texId: Int = 0
     private var _gpuMeshes: List<GpuMesh> = emptyList()
     private var _center: FloatArray = floatArrayOf(0f, 0f, 0f)
     private var _radius: Float = 1f
     private var _ready: Boolean = false
-    private var _pendingDoc: GltfDocument? = null
-    private var _pendingApplyBaseColor: Boolean = true
-    private var _pendingMetallic: Float? = null
-    private var _pendingRoughness: Float? = null
+    private var _holdFrame: Boolean = false
+    private var _pendingPacked: HolmModelMeshUpload.Packed? = null
     private var _fpsWindowNs: Long = 0L
     private var _frameCount: Int = 0
 
@@ -67,6 +67,9 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
     var lightsProvider: (() -> List<HolmModelLight>)? = null
     var metallicProvider: (() -> Float?)? = null
     var roughnessProvider: (() -> Float?)? = null
+    var modeProvider: (() -> HolmModelDisplayMode)? = null
+    /** 返回 null = 保持 packed 色；SOLID 时返回 solid rgba。 */
+    var colorProvider: (() -> FloatArray?)? = null
 
     fun setOrbit(yaw: Float, pitch: Float, enabled: Boolean) {
         _yaw = yaw
@@ -85,32 +88,68 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
         _lights = lights
     }
 
+    fun setDisplayMode(mode: HolmModelDisplayMode) {
+        _mode = mode
+    }
+
     fun setMaterialFactors(metallic: Float, roughness: Float) {
         _metallic = metallic.coerceIn(0f, 1f)
         _roughness = roughness.coerceIn(0f, 1f)
     }
 
+    /** 仅换贴图，不重传 mesh。有图就常驻 GPU；是否采样由 draw 按 mode 决定。 */
+    fun setBaseColorImage(image: GltfImage?) {
+        if (_texId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(_texId), 0)
+            _texId = 0
+        }
+        _useTex = false
+        if (image != null) {
+            _texId = uploadTexture(image)
+            _useTex = _texId != 0
+        }
+    }
+
+    fun uploadPacked(packed: HolmModelMeshUpload.Packed) {
+        if (_program == 0) {
+            _pendingPacked = packed
+            return
+        }
+        _pendingPacked = null
+        applyPacked(packed)
+    }
+
+    /** @deprecated 兼容旧调用；Prefer [uploadPacked]。 */
     fun upload(
         doc: GltfDocument,
         applyBaseColorFactor: Boolean = true,
         metallicOverride: Float? = null,
         roughnessOverride: Float? = null,
     ) {
-        if (_program == 0) {
-            _pendingDoc = doc
-            _pendingApplyBaseColor = applyBaseColorFactor
-            _pendingMetallic = metallicOverride
-            _pendingRoughness = roughnessOverride
-            return
-        }
-        _pendingDoc = null
-        applyUpload(doc, applyBaseColorFactor, metallicOverride, roughnessOverride)
+        val solid = if (applyBaseColorFactor) null else _color
+        val packed = HolmModelMeshUpload.pack(
+            doc,
+            solid,
+            metallicOverride,
+            roughnessOverride,
+            null,
+            if (solid != null) HolmModelDisplayMode.SOLID else HolmModelDisplayMode.TEXTURED,
+        )
+        uploadPacked(packed)
     }
 
     fun clearGpu() {
-        _pendingDoc = null
+        // 保留 _pendingPacked：切轨 onResume/surface 重建时 clear 不得吞掉待灌 packed
         releaseGpu()
         _ready = false
+        _holdFrame = false
+    }
+
+    /** 换资产前：保留当前 GPU 帧直到新 packed 就绪。 */
+    fun beginHoldForReload() {
+        if (_ready && _gpuMeshes.isNotEmpty()) {
+            _holdFrame = true
+        }
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -126,6 +165,7 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
         _uColor = GLES20.glGetUniformLocation(_program, "u_color")
         _uLit = GLES20.glGetUniformLocation(_program, "u_lit")
         _uUseTex = GLES20.glGetUniformLocation(_program, "u_useTex")
+        _uMode = GLES20.glGetUniformLocation(_program, "u_mode")
         _uMetallic = GLES20.glGetUniformLocation(_program, "u_metallic")
         _uRoughness = GLES20.glGetUniformLocation(_program, "u_roughness")
         _uLightCount = GLES20.glGetUniformLocation(_program, "u_lightCount")
@@ -137,39 +177,48 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
         _aPos = GLES20.glGetAttribLocation(_program, "a_pos")
         _aNrm = GLES20.glGetAttribLocation(_program, "a_nrm")
         _aUv = GLES20.glGetAttribLocation(_program, "a_uv")
-        val pending = _pendingDoc
+        _aBary = GLES20.glGetAttribLocation(_program, "a_bary")
+        val pending = _pendingPacked
         if (pending != null) {
-            _pendingDoc = null
-            applyUpload(pending, _pendingApplyBaseColor, _pendingMetallic, _pendingRoughness)
+            _pendingPacked = null
+            applyPacked(pending)
         }
         onReady?.invoke()
     }
 
-    private fun applyUpload(
-        doc: GltfDocument,
-        applyBaseColorFactor: Boolean,
-        metallicOverride: Float?,
-        roughnessOverride: Float?,
-    ) {
-        releaseGpu()
-        val solid = if (applyBaseColorFactor) null else _color
-        val packed = HolmModelMeshUpload.pack(
-            doc,
-            solid,
-            metallicOverride,
-            roughnessOverride,
-        )
+    private fun applyPacked(packed: HolmModelMeshUpload.Packed) {
+        val keepHold = _holdFrame
+        if (!keepHold) {
+            releaseGpu()
+        } else {
+            // 先灌新 mesh，再丢旧缓冲
+            val oldMeshes = _gpuMeshes
+            val oldTex = _texId
+            _gpuMeshes = emptyList()
+            _texId = 0
+            for (m in oldMeshes) {
+                val bufs = intArrayOf(m.vbo, m.ibo)
+                GLES20.glDeleteBuffers(2, bufs, 0)
+            }
+            if (oldTex != 0) {
+                GLES20.glDeleteTextures(1, intArrayOf(oldTex), 0)
+            }
+        }
         _color = packed.color.copyOf(4)
         _metallic = packed.metallic
         _roughness = packed.roughness
-        _useTex = packed.useTexture
         _center = packed.center.copyOf(3)
         _radius = packed.radius
-        if (packed.useTexture && packed.baseColorImage != null) {
+        // 有 baseColor 就上传常驻；采样看 mode（切轨/切 mode 勿因 useTexture=false 丢贴图）
+        if (packed.baseColorImage != null) {
             _texId = uploadTexture(packed.baseColorImage)
+            _useTex = _texId != 0
+        } else {
+            _useTex = false
         }
         _gpuMeshes = listOf(uploadInterleaved(packed.verts, packed.indices))
         _ready = true
+        _holdFrame = false
     }
 
     private fun uploadTexture(image: GltfImage): Int {
@@ -215,6 +264,10 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
         lightsProvider?.let { _lights = it() }
         metallicProvider?.invoke()?.let { _metallic = it.coerceIn(0f, 1f) }
         roughnessProvider?.invoke()?.let { _roughness = it.coerceIn(0f, 1f) }
+        modeProvider?.invoke()?.let { _mode = it }
+        colorProvider?.invoke()?.let { c ->
+            if (c != null && c.size >= 4) _color = c.copyOf(4)
+        }
 
         GLES20.glUseProgram(_program)
         val mvp = FloatArray(16)
@@ -232,19 +285,30 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
         Matrix.perspectiveM(proj, 0, 45f, aspect, zNear, zFar)
         Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
         GLES20.glUniformMatrix4fv(_uMvp, 1, false, mvp, 0)
-        GLES20.glUniform4f(_uColor, _color[0], _color[1], _color[2], _color[3])
+        val drawColor =
+            if (_mode == HolmModelDisplayMode.WIREFRAME) HolmModelMeshUpload.WIRE_COLOR else _color
+        GLES20.glUniform4f(_uColor, drawColor[0], drawColor[1], drawColor[2], drawColor[3])
         GLES20.glUniform3f(_uEyePos, eyeX, eyeY, eyeZ)
         GLES20.glUniform1f(_uMetallic, _metallic)
         GLES20.glUniform1f(_uRoughness, _roughness)
-        val lit = if (_lights.isEmpty()) 0 else 1
+        val modeInt = when (_mode) {
+            HolmModelDisplayMode.TEXTURED -> 0
+            HolmModelDisplayMode.SOLID -> 1
+            HolmModelDisplayMode.WIREFRAME -> 2
+        }
+        GLES20.glUniform1i(_uMode, modeInt)
+        val wire = _mode == HolmModelDisplayMode.WIREFRAME
+        val lit = if (wire || _lights.isEmpty()) 0 else 1
+        // 常驻 _texId + mode=textured 即采样（勿绑 packed.useTexture 历史旗标）
+        val useTex = !wire && _mode == HolmModelDisplayMode.TEXTURED && _texId != 0
         GLES20.glUniform1i(_uLit, lit)
-        GLES20.glUniform1i(_uUseTex, if (_useTex && _texId != 0) 1 else 0)
-        if (_useTex && _texId != 0) {
+        GLES20.glUniform1i(_uUseTex, if (useTex) 1 else 0)
+        if (useTex) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, _texId)
             GLES20.glUniform1i(_uBaseMap, 0)
         }
-        val count = _lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
+        val count = if (wire) 0 else _lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
         GLES20.glUniform1i(_uLightCount, count)
         val dirs = FloatArray(HolmModelContent.MAX_LIGHTS * 3)
         val cols = FloatArray(HolmModelContent.MAX_LIGHTS * 3)
@@ -275,6 +339,10 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
             GLES20.glVertexAttribPointer(_aNrm, 3, GLES20.GL_FLOAT, false, stride, 12)
             GLES20.glEnableVertexAttribArray(_aUv)
             GLES20.glVertexAttribPointer(_aUv, 2, GLES20.GL_FLOAT, false, stride, 24)
+            if (_aBary >= 0) {
+                GLES20.glEnableVertexAttribArray(_aBary)
+                GLES20.glVertexAttribPointer(_aBary, 3, GLES20.GL_FLOAT, false, stride, 32)
+            }
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, mesh.ibo)
             GLES20.glDrawElements(GLES20.GL_TRIANGLES, mesh.indexCount, GLES20.GL_UNSIGNED_INT, 0)
         }
@@ -364,26 +432,30 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
             attribute vec3 a_pos;
             attribute vec3 a_nrm;
             attribute vec2 a_uv;
+            attribute vec3 a_bary;
             uniform mat4 u_mvp;
             varying vec3 v_nrm;
             varying vec3 v_pos;
             varying vec2 v_uv;
+            varying vec3 v_bary;
             void main() {
               v_nrm = a_nrm;
               v_pos = a_pos;
               v_uv = a_uv;
+              v_bary = a_bary;
               gl_Position = u_mvp * vec4(a_pos, 1.0);
             }
         """
-        // glTF-like metallic-roughness；最多 8 灯累加（ADR 0021 / guide 伪代码）
         private const val FRAG = """
             precision mediump float;
             varying vec3 v_nrm;
             varying vec3 v_pos;
             varying vec2 v_uv;
+            varying vec3 v_bary;
             uniform vec4 u_color;
             uniform int u_lit;
             uniform int u_useTex;
+            uniform int u_mode;
             uniform float u_metallic;
             uniform float u_roughness;
             uniform int u_lightCount;
@@ -416,6 +488,12 @@ internal class HolmGlesModelRenderer : GLSurfaceView.Renderer {
             }
 
             void main() {
+              if (u_mode == 2) {
+                float e = min(min(v_bary.x, v_bary.y), v_bary.z);
+                if (e > 0.02) discard;
+                gl_FragColor = u_color;
+                return;
+              }
               vec4 base = u_color;
               if (u_useTex == 1) {
                 base = texture2D(u_baseMap, v_uv) * u_color;

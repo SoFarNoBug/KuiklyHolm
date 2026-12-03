@@ -7,7 +7,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.jlj.kuiklybase.holm.HolmExecutor
 import com.jlj.kuiklybase.holm.HolmModelContent
+import com.jlj.kuiklybase.holm.HolmModelDisplayMode
 import com.jlj.kuiklybase.holm.HolmModelLight
+import com.jlj.kuiklybase.holm.HolmModelLightPresets
 import com.jlj.kuiklybase.holm.HolmSurface
 import com.jlj.kuiklybase.holm.HolmSurfaceAttr
 import com.jlj.kuiklyholmui.base.BasePager
@@ -94,8 +96,10 @@ private fun HolmModelScreen() {
     var lightIntensity by remember { mutableStateOf(DEFAULT_LIGHT_INTENSITY) }
     var metallic by remember { mutableStateOf(0.1f) }
     var roughness by remember { mutableStateOf(0.6f) }
+    var displayMode by remember { mutableStateOf(HolmModelDisplayMode.TEXTURED) }
+    var galleryPreset by remember { mutableStateOf(false) }
 
-    // H5 双包无共享 Registry：灯光须进 Content 再过 NVI bridge（勿只 setLights 变异）
+    // H5 双包无共享 Registry：灯光须进 Content 再过 NVI；displayMode 就地热切勿进 remember（防整模重 parse）
     val model = remember(
         asset.path,
         litEnabled,
@@ -104,21 +108,42 @@ private fun HolmModelScreen() {
         lightIntensity,
         metallic,
         roughness,
+        galleryPreset,
     ) {
-        HolmModelContent.fromAssets(
-            path = asset.path,
-            lights = buildDemoLights(
+        val lights = when {
+            galleryPreset -> HolmModelLightPresets.gallery()
+            else -> buildDemoLights(
                 lit = litEnabled,
                 azimuthDeg = lightAzimuth,
                 elevationDeg = lightElevation,
                 intensity = lightIntensity,
-            ),
+            )
+        }
+        HolmModelContent.fromAssets(
+            path = asset.path,
+            lights = lights,
             orbitEnabled = true,
+            displayMode = displayMode,
+            solidColorRgba = if (displayMode == HolmModelDisplayMode.SOLID) {
+                floatArrayOf(0.55f, 0.72f, 0.95f, 1f)
+            } else {
+                null
+            },
         ).also {
             it.setMetallic(metallic)
             it.setRoughness(roughness)
+            it.setDisplayMode(displayMode)
         }
     }
+    // 同 contentId 热切 mode / solid（ADR 0022）；NVI Attr 每帧带 wire 值
+    model.setDisplayMode(displayMode)
+    model.setSolidColor(
+        if (displayMode == HolmModelDisplayMode.SOLID) {
+            floatArrayOf(0.55f, 0.72f, 0.95f, 1f)
+        } else {
+            null
+        },
+    )
 
     Column(
         modifier = Modifier
@@ -190,15 +215,35 @@ private fun HolmModelScreen() {
                 label = if (lightsOpen) {
                     "灯光 ▴"
                 } else {
-                    val summary = if (litEnabled) {
-                        "I=${(lightIntensity * 10f).roundToInt() / 10f}"
-                    } else {
-                        "Unlit"
+                    val summary = when {
+                        galleryPreset -> "展厅"
+                        litEnabled -> "I=${(lightIntensity * 10f).roundToInt() / 10f}"
+                        else -> "Unlit"
                     }
                     "灯光 · $summary ▾"
                 },
                 active = lightsOpen,
                 onClick = { lightsOpen = !lightsOpen },
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            ModelExecChip(
+                label = "贴图",
+                active = displayMode == HolmModelDisplayMode.TEXTURED,
+                onClick = { displayMode = HolmModelDisplayMode.TEXTURED },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            ModelExecChip(
+                label = "纯色",
+                active = displayMode == HolmModelDisplayMode.SOLID,
+                onClick = { displayMode = HolmModelDisplayMode.SOLID },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            ModelExecChip(
+                label = "线框",
+                active = displayMode == HolmModelDisplayMode.WIREFRAME,
+                onClick = { displayMode = HolmModelDisplayMode.WIREFRAME },
             )
         }
         if (lightsOpen) {
@@ -213,14 +258,29 @@ private fun HolmModelScreen() {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     ModelExecChip(
                         label = "Unlit",
-                        active = !litEnabled,
-                        onClick = { litEnabled = false },
+                        active = !litEnabled && !galleryPreset,
+                        onClick = {
+                            galleryPreset = false
+                            litEnabled = false
+                        },
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     ModelExecChip(
                         label = "Lit",
-                        active = litEnabled,
-                        onClick = { litEnabled = true },
+                        active = litEnabled && !galleryPreset,
+                        onClick = {
+                            galleryPreset = false
+                            litEnabled = true
+                        },
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ModelExecChip(
+                        label = "展厅",
+                        active = galleryPreset,
+                        onClick = {
+                            galleryPreset = true
+                            litEnabled = true
+                        },
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -295,6 +355,8 @@ private fun HolmModelScreen() {
                 playing = true,
                 maxFps = HolmSurfaceAttr.DEFAULT_MAX_FPS,
                 executor = executor,
+                // 就地 setDisplayMode 不改 content 引用；nonce 迫使 viewUpdate 重推 NVI
+                modelAppearanceNonce = displayMode,
                 onReady = { ready ->
                     errorText = ""
                     backendText = "onReady backend=${ready.backend}"
@@ -310,7 +372,7 @@ private fun HolmModelScreen() {
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "ADR 0021 贴图+MR；四端双轨 Present。Duck 有 PNG baseColor。${asset.note}。见 ATTRIBUTION.md",
+            text = "ADR 0022 展示模式/换皮/线框 + 0021 贴图MR；切模式/展厅灯应不丢 orbit；切资产无黄橙闪。${asset.note}",
             fontSize = 11.sp,
             color = DemoTheme.TextSecondary,
         )

@@ -1,6 +1,7 @@
 package com.jlj.kuiklybase.holm
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import com.tencent.kuikly.compose.extension.MakeKuiklyComposeNode
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.core.base.ComposeAttr
@@ -144,6 +145,22 @@ class HolmSurfaceAttr : ComposeAttr() {
         return this
     }
 
+    fun bridgeModelDisplayMode(value: String): HolmSurfaceAttr {
+        PROP_BRIDGE_MODEL_DISPLAY_MODE with value
+        return this
+    }
+
+    fun bridgeModelAlbedoUri(value: String): HolmSurfaceAttr {
+        PROP_BRIDGE_MODEL_ALBEDO_URI with value
+        return this
+    }
+
+    /** H5 双包换皮 bytes：Base64；过大则空串。 */
+    fun bridgeModelAlbedoBytesB64(value: String): HolmSurfaceAttr {
+        PROP_BRIDGE_MODEL_ALBEDO_BYTES_B64 with value
+        return this
+    }
+
     /** H5 双包 fromBytes：Base64；过大则空串（请改 asset）。 */
     fun bridgeModelBytesB64(value: String): HolmSurfaceAttr {
         PROP_BRIDGE_MODEL_BYTES_B64 with value
@@ -171,6 +188,9 @@ class HolmSurfaceAttr : ComposeAttr() {
         const val PROP_BRIDGE_MODEL_SOLID: String = "modelSolidColor"
         const val PROP_BRIDGE_MODEL_METALLIC: String = "modelMetallic"
         const val PROP_BRIDGE_MODEL_ROUGHNESS: String = "modelRoughness"
+        const val PROP_BRIDGE_MODEL_DISPLAY_MODE: String = "modelDisplayMode"
+        const val PROP_BRIDGE_MODEL_ALBEDO_URI: String = "modelAlbedoUri"
+        const val PROP_BRIDGE_MODEL_ALBEDO_BYTES_B64: String = "modelAlbedoBytesB64"
         const val PROP_BRIDGE_MODEL_BYTES_B64: String = "modelBytesB64"
         const val CONTENT_KIND_EMPTY: String = "empty"
         const val CONTENT_KIND_SHADER: String = "shader"
@@ -330,30 +350,52 @@ fun HolmSurface(
     maxFps: Int = HolmSurfaceAttr.DEFAULT_MAX_FPS,
     renderScale: Float = HolmSurfaceAttr.DEFAULT_RENDER_SCALE,
     executor: String = HolmSurfaceAttr.DEFAULT_EXECUTOR,
+    /**
+     * Demo 就地改 [HolmModelContent.displayMode] 等不换 content 引用时，传入 mode/世代
+     * 迫使本 Composable 重组并重跑 viewUpdate（H5 双包 NVI 热切依赖）。
+     */
+    modelAppearanceNonce: Any? = null,
     onReady: ((ReadyParams) -> Unit)? = null,
     onError: ((ErrorParams) -> Unit)? = null,
     onPerf: ((PerfParams) -> Unit)? = null,
     onShaderCompiled: ((ShaderCompiledParams) -> Unit)? = null,
 ) {
+    // KNode.viewUpdate 跑在 snapshotObserver.observeReads 里：只读 Content 可变字段
+    // 不会触发重跑。nonce + appearanceKey 订到 Snapshot State。
+    val modelAppearanceKey = when (val c = content) {
+        is HolmModelContent ->
+            HolmModelDisplayMode.toWire(c.displayMode) + "|" +
+                HolmModelNviCodec.encodeColor(c.solidColorRgba) + "|" +
+                HolmModelNviCodec.encodeOptionalFloat(c.metallicOverride) + "|" +
+                HolmModelNviCodec.encodeOptionalFloat(c.roughnessOverride) + "|" +
+                c.albedoGeneration + "|" +
+                (c.albedoOverrideUri.orEmpty())
+        else -> ""
+    }
+    val appearanceTick = rememberUpdatedState(modelAppearanceNonce to modelAppearanceKey)
     MakeKuiklyComposeNode<HolmSurfaceView>(
         factory = { HolmSurfaceView() },
         modifier = modifier,
         viewUpdate = { view ->
+            // 订阅 appearanceTick：nonce/mode 变 → 重推 NVI
+            @Suppress("UNUSED_EXPRESSION")
+            appearanceTick.value
             val contentId = if (content == null) {
                 ""
             } else {
                 HolmContentRegistry.register(content)
             }
             view.getViewAttr().run {
-                // 先挂 Content 再切 executor，避免热切首包错方言
-                contentId(contentId)
                 when (content) {
                     null -> {
                         bridgeContentKind(HolmSurfaceAttr.CONTENT_KIND_EMPTY)
                         bridgeFragmentShader("")
                         bridgeVertexShader("")
+                        contentId(contentId)
                     }
                     is HolmShaderContent -> {
+                        // Shader：先 contentId（同堆 Registry）再 executor，避免热切首包错方言
+                        contentId(contentId)
                         bridgeContentKind(HolmSurfaceAttr.CONTENT_KIND_SHADER)
                         bridgeFragmentShader(content.source)
                         bridgeVertexShader(content.vertexSource)
@@ -361,10 +403,11 @@ fun HolmSurface(
                         bridgeScrollSpeed(content.scrollSpeed)
                     }
                     is HolmModelContent -> {
+                        // H5 双包：先灌 bridge（含 displayMode），最后 contentId。
+                        // 若先 contentId，Present 会按旧 _bridgeModelDisplayMode 短路热切。
                         bridgeContentKind(HolmSurfaceAttr.CONTENT_KIND_MODEL)
                         bridgeFragmentShader("")
                         bridgeVertexShader("")
-                        // H5：nativevue2 与 h5App 各有一份 Registry，须把 Model 载荷过 NVI
                         bridgeModelAsset(content.assetPath.orEmpty())
                         bridgeModelFileUri(content.fileUri.orEmpty())
                         bridgeModelBytesB64(
@@ -385,6 +428,12 @@ fun HolmSurface(
                         bridgeModelRoughness(
                             HolmModelNviCodec.encodeOptionalFloat(content.roughnessOverride),
                         )
+                        bridgeModelDisplayMode(HolmModelDisplayMode.toWire(content.displayMode))
+                        bridgeModelAlbedoUri(content.albedoOverrideUri.orEmpty())
+                        bridgeModelAlbedoBytesB64(
+                            HolmModelNviCodec.encodeBytesB64(content.albedoOverrideBytes),
+                        )
+                        contentId(contentId)
                     }
                 }
                 playing(playing)

@@ -10,7 +10,7 @@
 /**
  * @CreateDate: 2026/11/19
  * @Author: jlj
- * @Description: CAEAGLLayer 网格 Present；Lambert + orbit + cull back。
+ * @Description: CAEAGLLayer 网格 Present；MR + displayMode/wire + orbit（ADR 0022）。
  */
 
 typedef struct {
@@ -34,10 +34,12 @@ typedef struct {
 @property (nonatomic, assign) GLint uRoughness;
 @property (nonatomic, assign) GLint uEyePos;
 @property (nonatomic, assign) GLint uUseTex;
+@property (nonatomic, assign) GLint uMode;
 @property (nonatomic, assign) GLint uBaseMap;
 @property (nonatomic, assign) GLint aPos;
 @property (nonatomic, assign) GLint aNrm;
 @property (nonatomic, assign) GLint aUv;
+@property (nonatomic, assign) GLint aBary;
 @property (nonatomic, assign) GLint viewW;
 @property (nonatomic, assign) GLint viewH;
 @property (nonatomic, assign) CGFloat renderScale;
@@ -56,6 +58,7 @@ typedef struct {
 @property (nonatomic, assign) float metallic;
 @property (nonatomic, assign) float roughness;
 @property (nonatomic, assign) BOOL useTex;
+@property (nonatomic, assign) int32_t displayMode;
 @property (nonatomic, assign) GLuint texId;
 @property (nonatomic, assign) float centerX;
 @property (nonatomic, assign) float centerY;
@@ -91,9 +94,9 @@ typedef struct {
         _yaw = 0.4f;
         _pitch = 0.3f;
         _orbitEnabled = YES;
-        _colorR = 0.85f;
-        _colorG = 0.55f;
-        _colorB = 0.25f;
+        _colorR = 0.72f;
+        _colorG = 0.72f;
+        _colorB = 0.74f;
         _colorA = 1.f;
         _lit = NO;
         _lightX = 0.3f;
@@ -103,6 +106,7 @@ typedef struct {
         _metallic = 0.f;
         _roughness = 1.f;
         _useTex = NO;
+        _displayMode = 0;
         _texId = 0;
         _radius = 1.f;
         self.opaque = YES;
@@ -174,10 +178,12 @@ typedef struct {
     _uRoughness = glGetUniformLocation(_program, "u_roughness");
     _uEyePos = glGetUniformLocation(_program, "u_eyePos");
     _uUseTex = glGetUniformLocation(_program, "u_useTex");
+    _uMode = glGetUniformLocation(_program, "u_mode");
     _uBaseMap = glGetUniformLocation(_program, "u_baseMap");
     _aPos = glGetAttribLocation(_program, "a_pos");
     _aNrm = glGetAttribLocation(_program, "a_nrm");
     _aUv = glGetAttribLocation(_program, "a_uv");
+    _aBary = glGetAttribLocation(_program, "a_bary");
     [self holm_resizeBuffersIfNeeded];
     return YES;
 }
@@ -282,6 +288,16 @@ typedef struct {
     _lightIntensity = fmaxf(0.f, intensity);
 }
 
+- (void)holm_setDisplayMode:(int32_t)mode {
+    if (mode < 0) {
+        mode = 0;
+    }
+    if (mode > 2) {
+        mode = 2;
+    }
+    _displayMode = mode;
+}
+
 - (void)holm_setMaterialMetallic:(float)metallic roughness:(float)roughness {
     _metallic = fminf(1.f, fmaxf(0.f, metallic));
     _roughness = fminf(1.f, fmaxf(0.f, roughness));
@@ -355,6 +371,7 @@ typedef struct {
     _yaw = snapshot.yaw;
     _pitch = snapshot.pitch;
     _orbitEnabled = snapshot.orbitEnabled;
+    _displayMode = (int32_t)snapshot.displayMode;
 
     HolmDemoKotlinFloatArray *vertsK = snapshot.verts;
     HolmDemoKotlinIntArray *indicesK = snapshot.indices;
@@ -416,12 +433,19 @@ typedef struct {
     float mvp[16];
     [self holm_computeMvp:mvp];
     glUniformMatrix4fv(_uMvp, 1, GL_FALSE, mvp);
-    glUniform4f(_uColor, _colorR, _colorG, _colorB, _colorA);
-    glUniform1i(_uLit, _lit ? 1 : 0);
+    BOOL wire = (_displayMode == 2);
+    float cr = wire ? 0.75f : _colorR;
+    float cg = wire ? 0.75f : _colorG;
+    float cb = wire ? 0.78f : _colorB;
+    float ca = wire ? 1.f : _colorA;
+    glUniform4f(_uColor, cr, cg, cb, ca);
+    glUniform1i(_uMode, _displayMode);
+    glUniform1i(_uLit, (wire || !_lit) ? 0 : 1);
     glUniform1f(_uMetallic, _metallic);
     glUniform1f(_uRoughness, _roughness);
-    glUniform1i(_uUseTex, (_useTex && _texId != 0) ? 1 : 0);
-    if (_useTex && _texId != 0) {
+    BOOL useTex = (!wire && _displayMode == 0 && _useTex && _texId != 0);
+    glUniform1i(_uUseTex, useTex ? 1 : 0);
+    if (useTex) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, _texId);
         glUniform1i(_uBaseMap, 0);
@@ -447,11 +471,15 @@ typedef struct {
         KRHolmGpuMesh m = _meshes[i];
         glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
         glEnableVertexAttribArray((GLuint)_aPos);
-        glVertexAttribPointer((GLuint)_aPos, 3, GL_FLOAT, GL_FALSE, 32, (const void *)0);
+        glVertexAttribPointer((GLuint)_aPos, 3, GL_FLOAT, GL_FALSE, 44, (const void *)0);
         glEnableVertexAttribArray((GLuint)_aNrm);
-        glVertexAttribPointer((GLuint)_aNrm, 3, GL_FLOAT, GL_FALSE, 32, (const void *)12);
+        glVertexAttribPointer((GLuint)_aNrm, 3, GL_FLOAT, GL_FALSE, 44, (const void *)12);
         glEnableVertexAttribArray((GLuint)_aUv);
-        glVertexAttribPointer((GLuint)_aUv, 2, GL_FLOAT, GL_FALSE, 32, (const void *)24);
+        glVertexAttribPointer((GLuint)_aUv, 2, GL_FLOAT, GL_FALSE, 44, (const void *)24);
+        if (_aBary >= 0) {
+            glEnableVertexAttribArray((GLuint)_aBary);
+            glVertexAttribPointer((GLuint)_aBary, 3, GL_FLOAT, GL_FALSE, 44, (const void *)32);
+        }
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
         glDrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, (const void *)0);
     }
@@ -535,14 +563,17 @@ typedef struct {
         "attribute vec3 a_pos;\n"
         "attribute vec3 a_nrm;\n"
         "attribute vec2 a_uv;\n"
+        "attribute vec3 a_bary;\n"
         "uniform mat4 u_mvp;\n"
         "varying vec3 v_nrm;\n"
         "varying vec3 v_pos;\n"
         "varying vec2 v_uv;\n"
+        "varying vec3 v_bary;\n"
         "void main(){\n"
         "  v_nrm=a_nrm;\n"
         "  v_pos=a_pos;\n"
         "  v_uv=a_uv;\n"
+        "  v_bary=a_bary;\n"
         "  gl_Position=u_mvp*vec4(a_pos,1.0);\n"
         "}\n";
     const char *fsSrc =
@@ -550,16 +581,19 @@ typedef struct {
         "varying vec3 v_nrm;\n"
         "varying vec3 v_pos;\n"
         "varying vec2 v_uv;\n"
+        "varying vec3 v_bary;\n"
         "uniform vec4 u_color;\n"
         "uniform vec3 u_lightDir;\n"
         "uniform int u_lit;\n"
         "uniform int u_useTex;\n"
+        "uniform int u_mode;\n"
         "uniform float u_lightIntensity;\n"
         "uniform float u_metallic;\n"
         "uniform float u_roughness;\n"
         "uniform vec3 u_eyePos;\n"
         "uniform sampler2D u_baseMap;\n"
         "void main(){\n"
+        "  if(u_mode==2){ float e=min(min(v_bary.x,v_bary.y),v_bary.z); if(e>0.02) discard; gl_FragColor=u_color; return; }\n"
         "  vec4 base=u_color;\n"
         "  if(u_useTex==1){ base=texture2D(u_baseMap,v_uv)*u_color; }\n"
         "  if(u_lit==0){ gl_FragColor=base; return; }\n"

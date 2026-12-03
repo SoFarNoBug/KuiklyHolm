@@ -2,6 +2,7 @@ package com.jlj.kuiklybase.holm
 
 import android.net.Uri
 import com.jlj.kuiklybase.holm.gltf.GltfDocument
+import com.jlj.kuiklybase.holm.gltf.GltfImage
 import com.jlj.kuiklybase.holm.gltf.GltfMinimalGlb
 import com.jlj.kuiklybase.holm.gltf.GltfParseException
 import java.util.concurrent.Executors
@@ -25,14 +26,38 @@ internal object HolmAndroidModelPresenter {
             try {
                 val bytes = loadBytes(view, content)
                 val doc = GltfDocument.parse(bytes)
+                val albedo = loadAlbedoOverride(view, content)
                 view.post {
                     if (gen != _gen.get()) return@post
-                    view.onModelDocumentReady(content, doc)
+                    view.onModelDocumentReady(content, doc, albedo)
                 }
             } catch (t: Throwable) {
                 val msg = when (t) {
                     is GltfParseException -> t.message ?: "parse failed"
                     else -> t.message ?: t::class.simpleName ?: "load failed"
+                }
+                view.post {
+                    if (gen != _gen.get()) return@post
+                    view.onModelLoadFailed("MODEL_LOAD", msg)
+                }
+            }
+        }
+    }
+
+    /** 热换皮：不重 parse mesh。 */
+    fun reloadAlbedo(view: KRHolmSurfaceView, content: HolmModelContent) {
+        val gen = _gen.get()
+        _io.execute {
+            try {
+                val albedo = loadAlbedoOverride(view, content)
+                view.post {
+                    if (gen != _gen.get()) return@post
+                    view.onModelAlbedoReady(content, albedo)
+                }
+            } catch (t: Throwable) {
+                val msg = when (t) {
+                    is GltfParseException -> t.message ?: "albedo failed"
+                    else -> t.message ?: t::class.simpleName ?: "albedo failed"
                 }
                 view.post {
                     if (gen != _gen.get()) return@post
@@ -74,5 +99,26 @@ internal object HolmAndroidModelPresenter {
                 ?: throw GltfParseException("cannot open fileUri=$uri")
         }
         throw GltfParseException("HolmModelContent has no bytes/asset/fileUri")
+    }
+
+    private fun loadAlbedoOverride(view: KRHolmSurfaceView, content: HolmModelContent): GltfImage? {
+        content.albedoOverrideBytes?.let { return HolmModelAppearance.decodeAlbedoBytes(it) }
+        val uri = content.albedoOverrideUri ?: return null
+        if (uri.isBlank()) return null
+        val bytes = when {
+            uri.startsWith("file://") || uri.startsWith("content://") -> {
+                val parsed = Uri.parse(uri)
+                view.context.contentResolver.openInputStream(parsed)?.use { it.readBytes() }
+                    ?: throw GltfParseException("cannot open albedo uri=$uri")
+            }
+            else -> {
+                try {
+                    view.context.assets.open(uri).use { it.readBytes() }
+                } catch (_: Exception) {
+                    throw GltfParseException("albedo assets missing: $uri")
+                }
+            }
+        }
+        return HolmModelAppearance.decodeAlbedoBytes(bytes)
     }
 }

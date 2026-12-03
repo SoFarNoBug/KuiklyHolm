@@ -11,12 +11,15 @@ import kotlin.math.tan
 /**
  * @CreateDate: 2026/11/18
  * @Author: jlj
- * @Description: glTF → 交错顶点(pos+nrm+uv)/索引 + orbit MVP（ADR 0021 含 UV）。
+ * @Description: glTF → 交错顶点(pos+nrm+uv+bary)/索引 + orbit MVP（ADR 0021/0022）。
  */
 internal object HolmModelMeshUpload {
-    /** 每顶点 8 float：pos3 + nrm3 + uv2 */
-    const val FLOATS_PER_VERT: Int = 8
+    /** 每顶点 11 float：pos3 + nrm3 + uv2 + bary3（三角展开，ADR 0022）。 */
+    const val FLOATS_PER_VERT: Int = 11
     const val STRIDE_BYTES: Int = FLOATS_PER_VERT * 4
+    /** 线框边宽阈值阈值（与 GLES / ModelPass 同常量）。 */
+    const val WIRE_EDGE_THRESH: Float = 0.02f
+    val WIRE_COLOR: FloatArray = floatArrayOf(0.75f, 0.75f, 0.78f, 1f)
 
     data class Packed(
         val verts: FloatArray,
@@ -31,57 +34,86 @@ internal object HolmModelMeshUpload {
     )
 
     /**
-     * @param colorOverride 业务 solidColor；非 null 时盖掉贴图与 factor（ADR 0021）。
-     * @param metallicOverride / roughnessOverride null=用文档值。
+     * @param colorOverride solid 色；mode=solid 或显式 solid 时用。
+     * @param albedoOverride 热换皮图；优先于 doc.baseColorImage（仅 textured）。
+     * @param mode 展示模式；决定 useTexture / color。
      */
     fun pack(
         doc: GltfDocument,
         colorOverride: FloatArray?,
         metallicOverride: Float? = null,
         roughnessOverride: Float? = null,
+        albedoOverride: GltfImage? = null,
+        mode: HolmModelDisplayMode = HolmModelDisplayMode.TEXTURED,
     ): Packed {
-        var vertCount = 0
-        var indexCount = 0
+        var triCount = 0
         for (m in doc.meshes) {
-            vertCount += m.positions.size / 3
-            indexCount += m.indices.size
+            triCount += m.indices.size / 3
         }
+        val vertCount = triCount * 3
         val verts = FloatArray(vertCount * FLOATS_PER_VERT)
-        val indices = IntArray(indexCount)
+        val indices = IntArray(vertCount)
         var vo = 0
         var io = 0
-        var base = 0
+        var outBase = 0
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
         var minZ = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY
         var maxY = Float.NEGATIVE_INFINITY
         var maxZ = Float.NEGATIVE_INFINITY
+
+        fun emitCorner(
+            m: com.jlj.kuiklybase.holm.gltf.GltfMesh,
+            vi: Int,
+            bx: Float,
+            by: Float,
+            bz: Float,
+        ) {
+            val x = m.positions[vi * 3]
+            val y = m.positions[vi * 3 + 1]
+            val z = m.positions[vi * 3 + 2]
+            verts[vo++] = x
+            verts[vo++] = y
+            verts[vo++] = z
+            verts[vo++] = m.normals.getOrElse(vi * 3) { 0f }
+            verts[vo++] = m.normals.getOrElse(vi * 3 + 1) { 1f }
+            verts[vo++] = m.normals.getOrElse(vi * 3 + 2) { 0f }
+            verts[vo++] = m.uvs.getOrElse(vi * 2) { 0f }
+            verts[vo++] = m.uvs.getOrElse(vi * 2 + 1) { 0f }
+            verts[vo++] = bx
+            verts[vo++] = by
+            verts[vo++] = bz
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+            if (z < minZ) minZ = z
+            if (x > maxX) maxX = x
+            if (y > maxY) maxY = y
+            if (z > maxZ) maxZ = z
+        }
+
         for (m in doc.meshes) {
-            val vc = m.positions.size / 3
-            for (i in 0 until vc) {
-                val x = m.positions[i * 3]
-                val y = m.positions[i * 3 + 1]
-                val z = m.positions[i * 3 + 2]
-                verts[vo++] = x
-                verts[vo++] = y
-                verts[vo++] = z
-                verts[vo++] = m.normals.getOrElse(i * 3) { 0f }
-                verts[vo++] = m.normals.getOrElse(i * 3 + 1) { 1f }
-                verts[vo++] = m.normals.getOrElse(i * 3 + 2) { 0f }
-                verts[vo++] = m.uvs.getOrElse(i * 2) { 0f }
-                verts[vo++] = m.uvs.getOrElse(i * 2 + 1) { 0f }
-                if (x < minX) minX = x
-                if (y < minY) minY = y
-                if (z < minZ) minZ = z
-                if (x > maxX) maxX = x
-                if (y > maxY) maxY = y
-                if (z > maxZ) maxZ = z
+            val ic = m.indices.size / 3
+            for (t in 0 until ic) {
+                val i0 = m.indices[t * 3]
+                val i1 = m.indices[t * 3 + 1]
+                val i2 = m.indices[t * 3 + 2]
+                emitCorner(m, i0, 1f, 0f, 0f)
+                emitCorner(m, i1, 0f, 1f, 0f)
+                emitCorner(m, i2, 0f, 0f, 1f)
+                indices[io++] = outBase
+                indices[io++] = outBase + 1
+                indices[io++] = outBase + 2
+                outBase += 3
             }
-            for (idx in m.indices) {
-                indices[io++] = idx + base
-            }
-            base += vc
+        }
+        if (vertCount == 0) {
+            minX = 0f
+            minY = 0f
+            minZ = 0f
+            maxX = 1f
+            maxY = 1f
+            maxZ = 1f
         }
         val center = floatArrayOf(
             (minX + maxX) * 0.5f,
@@ -90,13 +122,17 @@ internal object HolmModelMeshUpload {
         )
         val radius = max(maxX - minX, max(maxY - minY, maxZ - minZ)).coerceAtLeast(0.001f) * 0.6f
         val factor = doc.baseColorFactor
-        val solid = colorOverride != null && colorOverride.size >= 4
-        val color = if (solid) {
-            colorOverride!!.copyOf(4)
-        } else {
-            floatArrayOf(factor[0], factor[1], factor[2], factor.getOrElse(3) { 1f })
+        val solidMode = mode == HolmModelDisplayMode.SOLID
+        val wireMode = mode == HolmModelDisplayMode.WIREFRAME
+        val color = when {
+            wireMode -> WIRE_COLOR.copyOf(4)
+            solidMode && colorOverride != null && colorOverride.size >= 4 -> colorOverride.copyOf(4)
+            solidMode -> HolmModelContent.DEFAULT_SOLID_COLOR.copyOf(4)
+            colorOverride != null && colorOverride.size >= 4 -> colorOverride.copyOf(4)
+            else -> floatArrayOf(factor[0], factor[1], factor[2], factor.getOrElse(3) { 1f })
         }
-        val image = if (solid) null else doc.baseColorImage
+        // 保留 baseColorImage 跨 mode，便于 wgpu 热切不丢 GPU residency / 再开采样
+        val image = albedoOverride ?: doc.baseColorImage
         return Packed(
             verts = verts,
             indices = indices,
@@ -106,13 +142,13 @@ internal object HolmModelMeshUpload {
             baseColorImage = image,
             metallic = (metallicOverride ?: doc.metallicFactor).coerceIn(0f, 1f),
             roughness = (roughnessOverride ?: doc.roughnessFactor).coerceIn(0f, 1f),
-            useTexture = image != null,
+            useTexture = image != null && !solidMode && !wireMode,
         )
     }
 
-    /** 兼容旧调用：无 MR 覆盖。 */
+    /** 兼容旧调用：无 MR / mode / albedo。 */
     fun pack(doc: GltfDocument, colorOverride: FloatArray?): Packed =
-        pack(doc, colorOverride, null, null)
+        pack(doc, colorOverride, null, null, null, HolmModelDisplayMode.TEXTURED)
 
     fun mvp(
         out: FloatArray,

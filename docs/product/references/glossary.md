@@ -22,7 +22,10 @@
 | **五席（已删源码）** | 历史 frost/glow/…；官方实现已移除；Demo 主推隧道示例1 |
 | **HolmContent** | 岛上「画什么」交付物：`HolmShaderContent` / `HolmModelContent`（ADR 0016） |
 | **HolmShaderContent** | 片元内容；取代对外 `fragmentShader` Attr（ADR 0016） |
-| **HolmModelContent** | 最小 glTF 英雄模型内容；真相机；可选轨道手势；灯/MR 热覆盖（ADR 0016 / 0021） |
+| **HolmModelContent** | 最小 glTF 英雄模型内容；真相机；可选轨道手势；灯/MR 热覆盖；展示模式/换皮（ADR 0016 / 0021 / 0022） |
+| **HolmModelDisplayMode** | `textured` / `solid` / `wireframe` 外观唯一真相（ADR 0022） |
+| **AlbedoOverride** | 热换整模 baseColor（URI/bytes）；不重载 mesh（ADR 0022） |
+| **HolmModelLightPresets** | 展厅/unlit 等纯灯光数据工厂；无新 Attr（ADR 0022） |
 | **holm-gltf** | 可选 CPU 解析模块；不引无模型能力；`KHR_draco` 硬依赖 `kmp-draco`；baseColor 经 `GltfImageDecoder`（ADR 0016 / 0017 / 0021） |
 | **GltfImageDecoder** | `holm-gltf` 内 mime+bytes → RGBA；默认系统 PNG/JPEG；`setDefault` 可替换（ADR 0021） |
 | **ModelPass** | `kmp-wgpu-surface` 独立网格 Present（非 FullscreenPass）；UV + baseColor + MR（ADR 0020 / 0021） |

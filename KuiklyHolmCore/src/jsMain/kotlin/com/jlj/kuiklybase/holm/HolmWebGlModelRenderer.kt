@@ -17,7 +17,7 @@ import kotlin.math.sqrt
 /**
  * @CreateDate: 2026/11/19
  * @Author: jlj
- * @Description: H5 WebGL1 网格 Present（ADR 0021：UV + baseColor 贴图 + MR；backend=webgl-model）。
+ * @Description: H5 WebGL1 网格 Present（ADR 0021/0022：贴图/MR/展示模式/线框；backend=webgl-model）。
  */
 internal class HolmWebGlModelRenderer {
     private var _gl: WebGLRenderingContext? = null
@@ -33,10 +33,12 @@ internal class HolmWebGlModelRenderer {
     private var _uRoughness: WebGLUniformLocation? = null
     private var _uEyePos: WebGLUniformLocation? = null
     private var _uUseTex: WebGLUniformLocation? = null
+    private var _uMode: WebGLUniformLocation? = null
     private var _uBaseMap: WebGLUniformLocation? = null
     private var _aPos: Int = -1
     private var _aNrm: Int = -1
     private var _aUv: Int = -1
+    private var _aBary: Int = -1
     private var _vbo: WebGLBuffer? = null
     private var _ibo: WebGLBuffer? = null
     private var _tex: WebGLTexture? = null
@@ -46,14 +48,16 @@ internal class HolmWebGlModelRenderer {
     private var _yaw: Float = 0.4f
     private var _pitch: Float = 0.3f
     private var _orbitEnabled: Boolean = true
-    private var _color: FloatArray = floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+    private var _color: FloatArray = HolmModelContent.DEFAULT_SOLID_COLOR.copyOf(4)
     private var _metallic: Float = 1f
     private var _roughness: Float = 1f
     private var _useTex: Boolean = false
+    private var _mode: HolmModelDisplayMode = HolmModelDisplayMode.TEXTURED
     private var _lights: List<HolmModelLight> = emptyList()
     private var _center: FloatArray = floatArrayOf(0f, 0f, 0f)
     private var _radius: Float = 1f
     private var _ready: Boolean = false
+    private var _holdFrame: Boolean = false
     private var _pending: HolmModelMeshUpload.Packed? = null
     private var _rafId: Int = 0
     private var _playing: Boolean = true
@@ -74,6 +78,8 @@ internal class HolmWebGlModelRenderer {
     var lightsProvider: (() -> List<HolmModelLight>)? = null
     var metallicProvider: (() -> Float?)? = null
     var roughnessProvider: (() -> Float?)? = null
+    var modeProvider: (() -> HolmModelDisplayMode)? = null
+    var colorProvider: (() -> FloatArray?)? = null
 
     fun attach(canvas: HTMLCanvasElement, width: Int, height: Int): Boolean {
         destroyGl()
@@ -111,10 +117,12 @@ internal class HolmWebGlModelRenderer {
         _uRoughness = gl.getUniformLocation(program, "u_roughness")
         _uEyePos = gl.getUniformLocation(program, "u_eyePos")
         _uUseTex = gl.getUniformLocation(program, "u_useTex")
+        _uMode = gl.getUniformLocation(program, "u_mode")
         _uBaseMap = gl.getUniformLocation(program, "u_baseMap")
         _aPos = gl.getAttribLocation(program, "a_pos")
         _aNrm = gl.getAttribLocation(program, "a_nrm")
         _aUv = gl.getAttribLocation(program, "a_uv")
+        _aBary = gl.getAttribLocation(program, "a_bary")
         resize(width, height)
         val pending = _pending
         if (pending != null) {
@@ -155,6 +163,16 @@ internal class HolmWebGlModelRenderer {
         _lights = lights
     }
 
+    fun setDisplayMode(mode: HolmModelDisplayMode) {
+        _mode = mode
+    }
+
+    fun beginHoldForReload() {
+        if (_ready && _vbo != null) {
+            _holdFrame = true
+        }
+    }
+
     fun setMaterialFactors(metallic: Float, roughness: Float) {
         _metallic = metallic.coerceIn(0f, 1f)
         _roughness = roughness.coerceIn(0f, 1f)
@@ -173,6 +191,7 @@ internal class HolmWebGlModelRenderer {
         _pending = null
         releaseBuffers()
         _ready = false
+        _holdFrame = false
         val gl = _gl ?: return
         gl.clear(WebGLRenderingContext.COLOR_BUFFER_BIT or WebGLRenderingContext.DEPTH_BUFFER_BIT)
     }
@@ -186,11 +205,26 @@ internal class HolmWebGlModelRenderer {
         lightsProvider = null
         metallicProvider = null
         roughnessProvider = null
+        modeProvider = null
+        colorProvider = null
     }
 
     private fun applyPacked(packed: HolmModelMeshUpload.Packed) {
         val gl = _gl ?: return
-        releaseBuffers()
+        if (!_holdFrame) {
+            releaseBuffers()
+        } else {
+            val oldVbo = _vbo
+            val oldIbo = _ibo
+            val oldTex = _tex
+            _vbo = null
+            _ibo = null
+            _tex = null
+            oldVbo?.let { gl.deleteBuffer(it) }
+            oldIbo?.let { gl.deleteBuffer(it) }
+            oldTex?.let { gl.deleteTexture(it) }
+            _holdFrame = false
+        }
         _center = packed.center.copyOf(3)
         _radius = packed.radius
         _color = packed.color.copyOf(4)
@@ -294,6 +328,10 @@ internal class HolmWebGlModelRenderer {
         lightsProvider?.let { provider -> _lights = provider() }
         metallicProvider?.invoke()?.let { _metallic = it.coerceIn(0f, 1f) }
         roughnessProvider?.invoke()?.let { _roughness = it.coerceIn(0f, 1f) }
+        modeProvider?.invoke()?.let { _mode = it }
+        colorProvider?.invoke()?.let { c ->
+            if (c.size >= 4) _color = c.copyOf(4)
+        }
         gl.useProgram(program)
         HolmModelMeshUpload.mvp(
             _mvp,
@@ -307,7 +345,9 @@ internal class HolmWebGlModelRenderer {
         val mvpDyn = mvpJs.asDynamic()
         for (i in 0 until 16) mvpDyn[i] = _mvp[i]
         gl.uniformMatrix4fv(_uMvp, false, mvpJs)
-        gl.uniform4f(_uColor, _color[0], _color[1], _color[2], _color[3])
+        val drawColor =
+            if (_mode == HolmModelDisplayMode.WIREFRAME) HolmModelMeshUpload.WIRE_COLOR else _color
+        gl.uniform4f(_uColor, drawColor[0], drawColor[1], drawColor[2], drawColor[3])
         val eyeDist = _radius * 3.2f
         val cy = cos(_pitch.toDouble()).toFloat()
         val eyeX = _center[0] + eyeDist * cy * sin(_yaw.toDouble()).toFloat()
@@ -316,16 +356,23 @@ internal class HolmWebGlModelRenderer {
         gl.uniform3f(_uEyePos, eyeX, eyeY, eyeZ)
         gl.uniform1f(_uMetallic, _metallic)
         gl.uniform1f(_uRoughness, _roughness)
-        val lit = if (_lights.isEmpty()) 0 else 1
+        val modeInt = when (_mode) {
+            HolmModelDisplayMode.TEXTURED -> 0
+            HolmModelDisplayMode.SOLID -> 1
+            HolmModelDisplayMode.WIREFRAME -> 2
+        }
+        gl.uniform1i(_uMode, modeInt)
+        val wire = _mode == HolmModelDisplayMode.WIREFRAME
+        val lit = if (wire || _lights.isEmpty()) 0 else 1
         gl.uniform1i(_uLit, lit)
-        val useTex = if (_useTex && _tex != null) 1 else 0
-        gl.uniform1i(_uUseTex, useTex)
-        if (useTex != 0) {
+        val useTex = !wire && _mode == HolmModelDisplayMode.TEXTURED && _useTex && _tex != null
+        gl.uniform1i(_uUseTex, if (useTex) 1 else 0)
+        if (useTex) {
             gl.activeTexture(WebGLRenderingContext.TEXTURE0)
             gl.bindTexture(WebGLRenderingContext.TEXTURE_2D, _tex)
             gl.uniform1i(_uBaseMap, 0)
         }
-        val count = _lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
+        val count = if (wire) 0 else _lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
         gl.uniform1i(_uLightCount, count)
         for (i in 0 until HolmModelContent.MAX_LIGHTS) {
             if (i < count) {
@@ -373,6 +420,10 @@ internal class HolmWebGlModelRenderer {
         gl.vertexAttribPointer(_aNrm, 3, WebGLRenderingContext.FLOAT, false, stride, 12)
         gl.enableVertexAttribArray(_aUv)
         gl.vertexAttribPointer(_aUv, 2, WebGLRenderingContext.FLOAT, false, stride, 24)
+        if (_aBary >= 0) {
+            gl.enableVertexAttribArray(_aBary)
+            gl.vertexAttribPointer(_aBary, 3, WebGLRenderingContext.FLOAT, false, stride, 32)
+        }
         gl.bindBuffer(WebGLRenderingContext.ELEMENT_ARRAY_BUFFER, _ibo)
         gl.drawElements(
             WebGLRenderingContext.TRIANGLES,
@@ -484,14 +535,17 @@ internal class HolmWebGlModelRenderer {
             attribute vec3 a_pos;
             attribute vec3 a_nrm;
             attribute vec2 a_uv;
+            attribute vec3 a_bary;
             uniform mat4 u_mvp;
             varying vec3 v_nrm;
             varying vec3 v_pos;
             varying vec2 v_uv;
+            varying vec3 v_bary;
             void main() {
               v_nrm = a_nrm;
               v_pos = a_pos;
               v_uv = a_uv;
+              v_bary = a_bary;
               gl_Position = u_mvp * vec4(a_pos, 1.0);
             }
         """
@@ -500,6 +554,7 @@ internal class HolmWebGlModelRenderer {
             varying vec3 v_nrm;
             varying vec3 v_pos;
             varying vec2 v_uv;
+            varying vec3 v_bary;
             uniform vec4 u_color;
             uniform vec3 u_lightDirs[8];
             uniform vec3 u_lightColors[8];
@@ -510,6 +565,7 @@ internal class HolmWebGlModelRenderer {
             uniform float u_roughness;
             uniform vec3 u_eyePos;
             uniform int u_useTex;
+            uniform int u_mode;
             uniform sampler2D u_baseMap;
             vec3 fresnelSchlick(float cosTheta, vec3 F0) {
               return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
@@ -531,6 +587,12 @@ internal class HolmWebGlModelRenderer {
                      geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
             }
             void main() {
+              if (u_mode == 2) {
+                float e = min(min(v_bary.x, v_bary.y), v_bary.z);
+                if (e > 0.02) discard;
+                gl_FragColor = u_color;
+                return;
+              }
               vec4 base = u_color;
               if (u_useTex == 1) {
                 base = texture2D(u_baseMap, v_uv) * u_color;

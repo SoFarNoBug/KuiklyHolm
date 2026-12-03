@@ -48,6 +48,24 @@ internal object HolmJsModelPresenter {
         view.bumpModelLoadGen()
     }
 
+    /** 热换皮 / 首帧：bytes 同步 decode；URI 走 fetch（assets 相对路径）。 */
+    fun resolveAlbedo(content: HolmModelContent): Promise<GltfImage?> {
+        content.albedoOverrideBytes?.let { bytes ->
+            return try {
+                Promise.resolve(HolmModelAppearance.decodeAlbedoBytes(bytes))
+            } catch (t: Throwable) {
+                Promise.reject(t)
+            }
+        }
+        val uri = content.albedoOverrideUri?.trim().orEmpty()
+        if (uri.isEmpty()) {
+            return Promise.resolve(null)
+        }
+        return fetchBytes(uri.removePrefix("/")).then { bytes ->
+            HolmModelAppearance.decodeAlbedoBytes(bytes)
+        }
+    }
+
     /**
      * Worker 优先（mesh+Draco）；贴图像素主线程 createImageBitmap。
      * 失败再异步主线程 parse（JPEG 经浏览器解码后注入 [GltfImageDecoders]）。

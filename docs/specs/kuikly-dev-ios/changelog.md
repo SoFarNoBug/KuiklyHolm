@@ -1,5 +1,18 @@
 # changelog · kuikly-dev-ios
 
+## 2026-12-03（速速改 · iOS wgpu MODEL_MESH double-consume）
+
+- [FIX] `holm_consumeModelUploadIfAny`：wgpu 勿先 `consumeSnapshot`；改由 `uploadModelMeshes` PendingOnly 自取（对齐 Ohos）；无 pending 不刷红字
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-p0-showcase.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：PendingOnly 壳侧二次 consume｜待批 0
+
+## 2026-12-03（速速改 · iOS Model displayMode 热切）
+
+- [FIX] `KRHolmSurface`：补 `setCss_modelDisplayMode` / `setCss_modelSolidColor` → 重 attach（对齐 Android NVI 热切）
+- [FIX] GLES：每帧 `holm_syncGlesModelAppearanceFromBridge`（mode + PresentRules 色；对齐 Ohos）
+- 轻量治理：路径=速速改｜sediment=否｜gate=已解锁｜真机表=device-check-list/holm-model-p0-showcase.md
+- 治理收尾：门禁 跳过｜三问 否/否/否｜理由：壳漏接 modelDisplayMode｜待批 0
+
 ## 2026-12-02（验收 · iOS Model）
 
 - [NOTE] 用户确认四端验收通过（含 iOS：wgpu 贴图、orbit pitch 与 Android 同号）

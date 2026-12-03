@@ -27,8 +27,20 @@ _Avoid_：Session（易与旧 Runtime Session 混）；在 Surface 上并列 fra
 _Avoid_：在 ShaderContent 上假装有真透视相机
 
 **HolmModelContent**：
-最小 glTF/glb 英雄模型内容；真相机、可选轨道手势、业务可配灯/材质覆盖（含 metallic/roughness 热覆盖；ADR 0021）。
+最小 glTF/glb 英雄模型内容；真相机、可选轨道手势、业务可配灯/材质覆盖（含 metallic/roughness 热覆盖；ADR 0021）；展示模式与热换皮见 ADR 0022。
 _Avoid_：游戏场景图；Filament；库内默认自转；http 加载；把完整离线 PBR 写成产品完成态
+
+**HolmModelDisplayMode**：
+Model 外观唯一真相：`textured` / `solid` / `wireframe`（ADR 0022）；solid 色与 albedo override 分别挂在 solid / textured 下。
+_Avoid_：solid+wireframe 布尔组合；把线框做成第二套抽边几何为默认
+
+**AlbedoOverride**：
+业务热换整模 baseColor 贴图（URI 或 bytes；PNG/JPEG）；不重载 mesh；失败 `MODEL_LOAD`（ADR 0022）。
+_Avoid_：http；静默素色冒充换皮成功；在 Present 内解压缩图
+
+**Model 加载停帧**：
+同轨换模保留上一帧；首进/切轨无旧帧则清屏；禁止黄橙假色占位（ADR 0022）。
+_Avoid_：用默认 amber solid 冒充「加载中」
 
 **holm-gltf**：
 可选 Kotlin 模块：CPU 侧解析 glb → 网格/材质数据；不引则无模型能力。对 `KHR_draco` **硬依赖** `kmp-draco`（ADR 0017）。baseColor 贴图经 **GltfImageDecoder** 解成 RGBA（ADR 0021）。
@@ -153,4 +165,5 @@ _Avoid_：`LITE_PENDING` 冒充完成；用 GLES 冒充 wgpu；另挂第二 XCom
 - **Model Content**：ADR 0016 — `HolmContent` 契约；自研最小 glTF；关 O3（非 Filament）
 - **Model 真画**：Android + iOS + Ohos + H5 双轨（ADR 0018/0019/0020）；H5 gl=`webgl-model`，wgpu=ModelPass（无 WebGPU → `BLOCKED`）
 - **Draco**：ADR 0017 — `holm-gltf` 硬依赖独立仓 `kmp-draco`（Rust `draco-core`；M1 iOS/Ohos/Wasm）；Tokyo / `KHR_draco` 已接线；文档见 `~/Studio/kmp/kmp-draco`
-- **Model 贴图 + MR**：ADR 0021 — baseColor + metallic/roughness；`GltfImageDecoder`；lit≤8；**四端验收通过（2026-12-02）**；orbit pitch 与 Android 同号；ModelPass 色域对齐 GLES（非 sRGB + `Rgba8Unorm`）；`albedoOverrideUri` 未接线
+- **Model 贴图 + MR**：ADR 0021 — baseColor + metallic/roughness；`GltfImageDecoder`；lit≤8；**四端验收通过（2026-12-02）**；orbit pitch 与 Android 同号；ModelPass 色域对齐 GLES（非 sRGB + `Rgba8Unorm`）
+- **Model 展示 P0**：ADR 0022 — displayMode / 热换皮 / 线框 / 停帧；`HolmModelPresentRules`；**四端验收通过（2026-12-03，表 `#1–#4b`）**

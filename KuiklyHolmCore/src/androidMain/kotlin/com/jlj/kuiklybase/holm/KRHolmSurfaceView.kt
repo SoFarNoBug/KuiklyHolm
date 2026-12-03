@@ -67,8 +67,12 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
     private var _modelPass: HolmModelPass? = null
     private var _modelPacked: HolmModelMeshUpload.Packed? = null
     private var _lastModelDoc: GltfDocument? = null
+    private var _lastAlbedoOverride: com.jlj.kuiklybase.holm.gltf.GltfImage? = null
+    private var _lastAlbedoGeneration: Int = -1
     /** wgpu baseColor 上传世代；packed/贴图变化才重传（审查 P2-wgpu-basecolor-reupload-per-frame）。 */
     private var _modelBaseColorUploadKey: Int = Int.MIN_VALUE
+    /** 上一帧是否采样贴图；升沿强制 setBaseColor（恢复 use_tex / bind group）。 */
+    private var _modelLastWantTex: Boolean = false
     private var _modelYaw: Float = 0.4f
     private var _modelPitch: Float = 0.3f
     private val _modelMvp = FloatArray(16)
@@ -375,26 +379,30 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
                     if (_modelMode) {
                         val content = _modelContent
                         if (content != null) {
-                            // 切 executor：拆旧层后按新轨重建 Model Present
+                            // 切 executor：拆旧层后按新轨重建；必须按当前 mode 重 pack 灌贴图（勿复用可能 useTexture=false 的旧 packed）
                             enterModelPresentMode(content)
-                            _modelPacked?.let { packed ->
-                                // 已有解析结果则立刻灌
-                                if (HolmExecutor.isWgpu(next)) {
-                                    postRuntimeModel { pass ->
-                                        pass.setMeshes(packed.verts, packed.indices)
-                                        pushModelFrameToPass(pass)
-                                    }
-                                } else {
-                                    _modelRenderer.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
-                                    _modelRenderer.setAppearance(packed.color, content.lights)
-                                    _lastModelDoc?.let { doc ->
+                            _modelBaseColorUploadKey = Int.MIN_VALUE
+                            _modelLastWantTex = false
+                            val doc = _lastModelDoc
+                            if (doc != null) {
+                                applyModelPacked(content, doc, _lastAlbedoOverride)
+                            } else {
+                                _modelPacked?.let { packed ->
+                                    if (HolmExecutor.isWgpu(next)) {
+                                        postRuntimeModel { pass ->
+                                            pass.setMeshes(packed.verts, packed.indices)
+                                            pushModelFrameToPass(pass)
+                                        }
+                                    } else {
+                                        _modelRenderer.setOrbit(
+                                            _modelYaw,
+                                            _modelPitch,
+                                            content.orbitEnabled,
+                                        )
+                                        _modelRenderer.setAppearance(packed.color, content.lights)
+                                        _modelRenderer.setDisplayMode(content.displayMode)
                                         _modelGlView.queueEvent {
-                                            _modelRenderer.upload(
-                                                doc,
-                                                applyBaseColorFactor = content.solidColorRgba == null,
-                                                metallicOverride = content.metallicOverride,
-                                                roughnessOverride = content.roughnessOverride,
-                                            )
+                                            _modelRenderer.uploadPacked(packed)
                                         }
                                     }
                                 }
@@ -427,6 +435,19 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
             }
             HolmSurfaceEvent.ON_SHADER_COMPILED -> {
                 _onShaderCompiled = propValue as? KuiklyRenderCallback
+                true
+            }
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_DISPLAY_MODE -> {
+                // Registry 路径：Content 已就地 setDisplayMode；此处热切 GPU mode / 重 pack solid
+                if (_modelMode) {
+                    applyModelDisplayModeHot()
+                }
+                true
+            }
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_ALBEDO_URI,
+            HolmSurfaceAttr.PROP_BRIDGE_MODEL_ALBEDO_BYTES_B64 -> {
+                // Content.albedoGeneration 已在 Demo/setAlbedo* 侧递增
+                maybeReloadAlbedoHot()
                 true
             }
             else -> super.setProp(propKey, propValue)
@@ -506,8 +527,46 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
     }
 
     private fun beginModelPresent(content: HolmModelContent) {
+        // 同 Content 实例：mode/灯靠 provider；换皮靠 generation → reloadAlbedo（勿整模重 parse）
+        if (_modelMode &&
+            _modelContent === content &&
+            _lastModelDoc != null &&
+            _modelPacked != null
+        ) {
+            _modelContent = content
+            if (content.albedoGeneration != _lastAlbedoGeneration) {
+                HolmAndroidModelPresenter.reloadAlbedo(this, content)
+            } else {
+                applyModelDisplayModeHot()
+            }
+            return
+        }
         _modelContent = content
         HolmAndroidModelPresenter.attach(this, content)
+    }
+
+    private fun maybeReloadAlbedoHot() {
+        if (!_modelMode || _lastModelDoc == null) return
+        val content = _modelContent ?: return
+        if (content.albedoGeneration == _lastAlbedoGeneration) return
+        HolmAndroidModelPresenter.reloadAlbedo(this, content)
+    }
+
+    private fun applyModelDisplayModeHot() {
+        val content = _modelContent ?: return
+        val doc = _lastModelDoc
+        if (HolmExecutor.isWgpu(_executor)) {
+            postRuntimeModel { pass ->
+                pass.setDisplayMode(HolmModelAppearance.modeInt(content.displayMode))
+                pushModelFrameToPass(pass)
+            }
+        } else {
+            _modelRenderer.setDisplayMode(content.displayMode)
+        }
+        // solid 色 / useTexture 旗标随 mode 变 → 同 doc 重 pack（mesh 字节同，Appearance 不同）
+        if (doc != null) {
+            applyModelPacked(content, doc, _lastAlbedoOverride)
+        }
     }
 
     internal fun enterModelPresentMode(content: HolmModelContent) {
@@ -561,40 +620,85 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
                 _modelGlView.visibility = View.VISIBLE
                 _modelGlView.onResume()
             }
-            val color = content.solidColorRgba ?: floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+            val color = content.solidColorRgba ?: HolmModelContent.DEFAULT_SOLID_COLOR
             _modelRenderer.setAppearance(color, content.lights)
+            _modelRenderer.setDisplayMode(content.displayMode)
             _modelRenderer.setOrbit(_modelYaw, _modelPitch, content.orbitEnabled)
-            // 首进或切轨才灌旧 doc；换资产等 onModelDocumentReady
-            if (!stayOnGles) {
-                                    _lastModelDoc?.let { doc ->
-                                        _modelGlView.queueEvent {
-                                            _modelRenderer.upload(
-                                                doc,
-                                                applyBaseColorFactor = content.solidColorRgba == null,
-                                                metallicOverride = content.metallicOverride,
-                                                roughnessOverride = content.roughnessOverride,
-                                            )
-                                        }
-                                    }
+            _modelRenderer.lightsProvider = { _modelContent?.lights.orEmpty() }
+            _modelRenderer.metallicProvider = { _modelContent?.metallicOverride }
+            _modelRenderer.roughnessProvider = { _modelContent?.roughnessOverride }
+            _modelRenderer.modeProvider = {
+                _modelContent?.displayMode ?: HolmModelDisplayMode.TEXTURED
+            }
+            // 仅 SOLID 覆盖色；textured 保持 packed/baseColorFactor，禁止每帧打成 DEFAULT 灰白
+            _modelRenderer.colorProvider = {
+                val c = _modelContent
+                if (c?.displayMode == HolmModelDisplayMode.SOLID) {
+                    c.solidColorRgba ?: HolmModelContent.DEFAULT_SOLID_COLOR
+                } else {
+                    null
+                }
+            }
+            // 同轨换资产：停上一帧；首进/切轨无旧帧则清屏（ADR 0022）
+            if (stayOnGles) {
+                _modelGlView.queueEvent { _modelRenderer.beginHoldForReload() }
+            } else {
+                _modelGlView.queueEvent { _modelRenderer.clearGpu() }
             }
         }
     }
 
-    internal fun onModelDocumentReady(content: HolmModelContent, doc: GltfDocument) {
+    internal fun onModelDocumentReady(
+        content: HolmModelContent,
+        doc: GltfDocument,
+        albedoOverride: com.jlj.kuiklybase.holm.gltf.GltfImage? = null,
+    ) {
         if (!_modelMode) return
         _modelContent = content
         _lastModelDoc = doc
-        val packed = HolmModelMeshUpload.pack(
-            doc,
-            content.solidColorRgba,
-            content.metallicOverride,
-            content.roughnessOverride,
-        )
+        _lastAlbedoOverride = albedoOverride
+        _lastAlbedoGeneration = content.albedoGeneration
+        applyModelPacked(content, doc, albedoOverride)
+    }
+
+    internal fun onModelAlbedoReady(
+        content: HolmModelContent,
+        albedoOverride: com.jlj.kuiklybase.holm.gltf.GltfImage?,
+    ) {
+        if (!_modelMode) return
+        val doc = _lastModelDoc ?: return
+        _modelContent = content
+        _lastAlbedoOverride = albedoOverride
+        _lastAlbedoGeneration = content.albedoGeneration
+        // 换皮：只换贴图世代；mesh 不变 → 重 pack 颜色/useTexture 后只更新 tex
+        val packed = HolmModelAppearance.pack(doc, content, albedoOverride)
+        _modelPacked = packed
+        _modelBaseColorUploadKey = Int.MIN_VALUE
+        if (HolmExecutor.isWgpu(_executor)) {
+            postRuntimeModel { pass ->
+                pushModelFrameToPass(pass)
+            }
+        } else {
+            _modelGlView.queueEvent {
+                _modelRenderer.setDisplayMode(content.displayMode)
+                _modelRenderer.setBaseColorImage(packed.baseColorImage)
+                _modelRenderer.setAppearance(packed.color, content.lights)
+            }
+        }
+    }
+
+    private fun applyModelPacked(
+        content: HolmModelContent,
+        doc: GltfDocument,
+        albedoOverride: com.jlj.kuiklybase.holm.gltf.GltfImage?,
+    ) {
+        val packed = HolmModelAppearance.pack(doc, content, albedoOverride)
         _modelPacked = packed
         _modelBaseColorUploadKey = Int.MIN_VALUE
         if (HolmExecutor.isWgpu(_executor)) {
             postRuntimeModel { pass ->
                 pass.setMeshes(packed.verts, packed.indices)
+                pass.setDisplayMode(HolmModelAppearance.modeInt(content.displayMode))
                 pushModelFrameToPass(pass)
             }
             if (!_readyFired && _modelPass != null) {
@@ -603,12 +707,8 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
             }
         } else {
             _modelGlView.queueEvent {
-                _modelRenderer.upload(
-                    doc,
-                    applyBaseColorFactor = content.solidColorRgba == null,
-                    metallicOverride = content.metallicOverride,
-                    roughnessOverride = content.roughnessOverride,
-                )
+                _modelRenderer.setDisplayMode(content.displayMode)
+                _modelRenderer.uploadPacked(packed)
             }
             if (!_readyFired) {
                 _readyFired = true
@@ -621,7 +721,10 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         fireError(code, message)
         _modelPacked = null
         _lastModelDoc = null
+        _lastAlbedoOverride = null
+        _lastAlbedoGeneration = -1
         _modelBaseColorUploadKey = Int.MIN_VALUE
+        _modelLastWantTex = false
         if (HolmExecutor.isWgpu(_executor)) {
             postRuntimeModel { it.setMeshes(FloatArray(0), IntArray(0)) }
         } else {
@@ -634,7 +737,10 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         _modelContent = null
         _modelPacked = null
         _lastModelDoc = null
+        _lastAlbedoOverride = null
+        _lastAlbedoGeneration = -1
         _modelBaseColorUploadKey = Int.MIN_VALUE
+        _modelLastWantTex = false
         _modelGlView.queueEvent { _modelRenderer.clearGpu() }
         _modelGlView.visibility = View.GONE
         _modelGlView.onPause()
@@ -699,17 +805,32 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         } else {
             floatArrayOf(0.3f, 0.8f, 0.4f)
         }
-        pass.setFrame(_modelMvp, packed.color, lit, lightDir)
+        val mode = content?.displayMode ?: HolmModelDisplayMode.TEXTURED
+        val img = packed.baseColorImage
+            ?: _lastAlbedoOverride
+            ?: _lastModelDoc?.baseColorImage
+        val wantTex = HolmModelPresentRules.wantTexture(mode, img)
+        pass.setDisplayMode(HolmModelAppearance.modeInt(mode))
+        val drawColor = FloatArray(4)
+        HolmModelPresentRules.fillDrawColor(
+            out = drawColor,
+            mode = mode,
+            packedColor = packed.color,
+            solidColor = content?.solidColorRgba,
+            intensity = 1f,
+        )
+        val effectiveLit = HolmModelPresentRules.frameLit(mode, lit)
+        pass.setFrame(_modelMvp, drawColor, effectiveLit, lightDir)
         val metallic = content?.metallicOverride ?: packed.metallic
         val roughness = content?.roughnessOverride ?: packed.roughness
         pass.setMaterial(metallic, roughness)
-        // eye ≈ orbit camera（与 GLES Model 一致）
         val eyeDist = packed.radius * 3.2f
         val cy = kotlin.math.cos(_modelPitch.toDouble()).toFloat()
         val eye = floatArrayOf(
             packed.center[0] + eyeDist * cy * kotlin.math.sin(_modelYaw.toDouble()).toFloat(),
             packed.center[1] + eyeDist * kotlin.math.sin(_modelPitch.toDouble()).toFloat(),
             packed.center[2] + eyeDist * cy * kotlin.math.cos(_modelYaw.toDouble()).toFloat(),
+            if (wantTex) 1f else 0f,
         )
         pass.setEye(eye)
         val n = lights.size.coerceAtMost(HolmModelContent.MAX_LIGHTS)
@@ -731,20 +852,38 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         } else {
             pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
-        val img = packed.baseColorImage
-        val texKey = if (packed.useTexture && img != null) {
-            31 * img.width + 37 * img.height + System.identityHashCode(img.rgba)
-        } else {
-            0
-        }
-        if (texKey != _modelBaseColorUploadKey) {
-            _modelBaseColorUploadKey = texKey
-            if (img != null && texKey != 0) {
-                pass.setBaseColorRgba(img.rgba, img.width, img.height)
-            } else {
-                pass.clearBaseColor()
+        val idHash = if (img != null) System.identityHashCode(img.rgba) else 0
+        val composedKey =
+            if (img != null) HolmModelPresentRules.texKey(img) + 17 * idHash else 0
+        var texResident = !wantTex
+        when (
+            HolmModelPresentRules.baseColorAction(
+                wantTex = wantTex,
+                img = img,
+                lastWantTex = _modelLastWantTex,
+                lastKey = _modelBaseColorUploadKey,
+                texKeyIdentity = idHash,
+            )
+        ) {
+            HolmModelPresentRules.BaseColorAction.Upload -> {
+                if (img != null && pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                    _modelBaseColorUploadKey = composedKey
+                    texResident = true
+                }
             }
+            HolmModelPresentRules.BaseColorAction.KeepResident -> {
+                texResident = true
+            }
+            HolmModelPresentRules.BaseColorAction.ClearIfNoImage -> {
+                if (_modelBaseColorUploadKey != 0 && _modelBaseColorUploadKey != Int.MIN_VALUE) {
+                    pass.clearBaseColor()
+                    _modelBaseColorUploadKey = 0
+                }
+            }
+            HolmModelPresentRules.BaseColorAction.None -> Unit
         }
+        pass.setUseTexture(wantTex && texResident)
+        _modelLastWantTex = wantTex && texResident
     }
 
     private fun postRuntimeModel(block: (HolmModelPass) -> Unit) {
@@ -799,6 +938,8 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
                 return@post
             }
             _modelPass = pass
+            // 新 Pass 默认白 1×1；必须强制升沿灌贴图（勿沿用上个 Pass 的 upload key）
+            invalidateModelTexResidency()
             pass.setPlaying(_playing)
             _modelPacked?.let { packed ->
                 pass.setMeshes(packed.verts, packed.indices)
@@ -1139,6 +1280,16 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         _runtimeLastFrameNs = 0L
     }
 
+    /**
+     * ModelPass 实例级贴图 residency 作废。
+     * gl↔wgpu / Surface 重建会 destroy→create；若仍命中旧 upload key，会跳过
+     * setBaseColorRgba，新 Pass 停在白 1×1 → mode=0 采样成「纯色」。
+     */
+    private fun invalidateModelTexResidency() {
+        _modelBaseColorUploadKey = Int.MIN_VALUE
+        _modelLastWantTex = false
+    }
+
     private fun destroyRuntimeSessionOnRenderThread() {
         stopRuntimePump()
         val pass = _fullscreenPass
@@ -1147,6 +1298,9 @@ class KRHolmSurfaceView(context: Context) : KRView(context) {
         val model = _modelPass
         _modelPass = null
         model?.destroy()
+        if (model != null) {
+            invalidateModelTexResidency()
+        }
     }
 
     private fun eagerDestroyRuntimeSession(waitMs: Long) {

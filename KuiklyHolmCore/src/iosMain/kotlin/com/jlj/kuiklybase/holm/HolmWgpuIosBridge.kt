@@ -13,6 +13,9 @@ import kotlinx.cinterop.toCPointer
 object HolmWgpuIosBridge {
     private val _passes = mutableMapOf<Long, HolmFullscreenPass>()
     private val _models = mutableMapOf<Long, HolmModelPass>()
+    private val _modelLastWantTex = mutableMapOf<Long, Boolean>()
+    private val _modelTexUploadKey = mutableMapOf<Long, Int>()
+    private val _drawColorScratch = FloatArray(4)
 
     /**
      * @return null 表示 OK；否则为 BLOCKED 文案。
@@ -102,6 +105,8 @@ object HolmWgpuIosBridge {
     fun destroyModel(handle: Long) {
         if (handle == 0L) return
         _models.remove(handle)?.destroy()
+        _modelLastWantTex.remove(handle)
+        _modelTexUploadKey.remove(handle)
         if (_passes.isEmpty() && _models.isEmpty()) {
             HolmWgpuNative.markPresentable(false)
         }
@@ -157,17 +162,20 @@ object HolmWgpuIosBridge {
         val light = HolmIosModelBridge.lightDirIntensity(sessionId)
         val lit = light[0] > 0.5f
         val intensity = if (lit) light[4] else 1f
-        val color = if (lit && intensity != 1f) {
-            floatArrayOf(
-                snap.colorR * intensity,
-                snap.colorG * intensity,
-                snap.colorB * intensity,
-                snap.colorA,
-            )
-        } else {
-            floatArrayOf(snap.colorR, snap.colorG, snap.colorB, snap.colorA)
-        }
-        pass.setFrame(mvp, color, lit, floatArrayOf(light[1], light[2], light[3]))
+        val mode = HolmIosModelBridge.displayMode(sessionId)
+        val modeEnum = HolmModelPresentRules.modeFromInt(mode)
+        val img = HolmIosModelBridge.baseColorImage(sessionId)
+        val wantTex = HolmModelPresentRules.wantTexture(modeEnum, img)
+        pass.setDisplayMode(mode)
+        HolmModelPresentRules.fillDrawColor(
+            out = _drawColorScratch,
+            mode = modeEnum,
+            packedColor = floatArrayOf(snap.colorR, snap.colorG, snap.colorB, snap.colorA),
+            solidColor = HolmIosModelBridge.solidColorRgba(sessionId),
+            intensity = intensity,
+        )
+        val frameLit = HolmModelPresentRules.frameLit(modeEnum, lit)
+        pass.setFrame(mvp, _drawColorScratch, frameLit, floatArrayOf(light[1], light[2], light[3]))
         val mr = HolmIosModelBridge.materialFactors(sessionId)
         pass.setMaterial(mr[0], mr[1])
         val eyeDist = snap.radius * 3.2f
@@ -177,9 +185,10 @@ object HolmWgpuIosBridge {
                 snap.centerX + eyeDist * cy * kotlin.math.sin(snap.yaw.toDouble()).toFloat(),
                 snap.centerY + eyeDist * kotlin.math.sin(snap.pitch.toDouble()).toFloat(),
                 snap.centerZ + eyeDist * cy * kotlin.math.cos(snap.yaw.toDouble()).toFloat(),
+                if (wantTex) 1f else 0f,
             ),
         )
-        if (lit) {
+        if (frameLit) {
             pass.setLights(
                 floatArrayOf(light[1], light[2], light[3]),
                 floatArrayOf(1f, 1f, 1f),
@@ -188,22 +197,61 @@ object HolmWgpuIosBridge {
         } else {
             pass.setLights(FloatArray(0), FloatArray(0), FloatArray(0))
         }
+        val lastWant = _modelLastWantTex[handle] == true
+        val lastKey = _modelTexUploadKey[handle] ?: 0
+        when (
+            HolmModelPresentRules.baseColorAction(
+                wantTex = wantTex,
+                img = img,
+                lastWantTex = lastWant,
+                lastKey = lastKey,
+            )
+        ) {
+            HolmModelPresentRules.BaseColorAction.Upload -> {
+                if (img != null && pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                    _modelTexUploadKey[handle] = HolmModelPresentRules.texKey(img)
+                    _modelLastWantTex[handle] = true
+                }
+            }
+            HolmModelPresentRules.BaseColorAction.KeepResident -> {
+                _modelLastWantTex[handle] = true
+            }
+            HolmModelPresentRules.BaseColorAction.ClearIfNoImage -> {
+                pass.clearBaseColor()
+                _modelTexUploadKey.remove(handle)
+                _modelLastWantTex[handle] = false
+            }
+            HolmModelPresentRules.BaseColorAction.None -> {
+                _modelLastWantTex[handle] = false
+            }
+        }
         pass.setPlaying(playing)
         return pass.tick(dtSecs)
     }
 
     fun uploadModelMeshes(handle: Long, sessionId: Long): Boolean {
-        val snap = HolmIosModelBridge.consumeSnapshot(sessionId)
-            ?: HolmIosModelBridge.currentPacked(sessionId)
-            ?: return false
-        val pass = _models[handle] ?: return false
+        val snap = HolmModelPresentRules.takePendingOnly(
+            HolmIosModelBridge.consumeSnapshot(sessionId),
+        ) ?: return false
+        val pass = _models[handle]
+        if (pass == null) {
+            HolmIosModelBridge.requeueSnapshot(sessionId, snap)
+            return false
+        }
         val ok = pass.setMeshes(snap.verts, snap.indices)
-        if (!ok) return false
+        if (!ok) {
+            HolmIosModelBridge.requeueSnapshot(sessionId, snap)
+            return false
+        }
+        val mode = HolmIosModelBridge.displayMode(sessionId)
+        pass.setDisplayMode(mode)
         val img = HolmIosModelBridge.baseColorImage(sessionId)
-        if (HolmIosModelBridge.useTexture(sessionId) && img != null) {
-            pass.setBaseColorRgba(img.rgba, img.width, img.height)
-        } else {
-            pass.clearBaseColor()
+        if (img != null) {
+            if (pass.setBaseColorRgba(img.rgba, img.width, img.height)) {
+                _modelTexUploadKey[handle] = HolmModelPresentRules.texKey(img)
+                _modelLastWantTex[handle] =
+                    HolmModelPresentRules.wantTexture(HolmModelPresentRules.modeFromInt(mode), img)
+            }
         }
         return true
     }

@@ -27,3 +27,4 @@
 | [0019](./0019-ohos-model-dual-track-present.md) | **鸿蒙 Model** · GLES + wgpu ModelPass 双轨 |
 | [0020](./0020-h5-model-dual-track-present.md) | **H5 Model** · WebGL + wasm ModelPass 双轨 |
 | [0021](./0021-model-basecolor-texture-and-mr.md) | **Model 贴图 + MR 因子** · GltfImageDecoder SPI；多灯 glTF-like BRDF；**四端已验收** |
+| [0022](./0022-model-display-mode-albedo-wireframe.md) | **Model 展示 P0** · displayMode / 热换皮 / 线框 / 停帧（**四端已验收 2026-12-03**） |

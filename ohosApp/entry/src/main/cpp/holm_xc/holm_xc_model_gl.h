@@ -31,10 +31,12 @@ struct HolmXcModelGl {
     GLint uRoughness = -1;
     GLint uEyePos = -1;
     GLint uUseTex = -1;
+    GLint uMode = -1;
     GLint uBaseMap = -1;
     GLint aPos = -1;
     GLint aNrm = -1;
     GLint aUv = -1;
+    GLint aBary = -1;
 
     GLuint vbo = 0;
     GLuint ibo = 0;
@@ -46,10 +48,11 @@ struct HolmXcModelGl {
     float centerY = 0.f;
     float centerZ = 0.f;
     float radius = 1.f;
-    float colorR = 0.85f;
-    float colorG = 0.55f;
-    float colorB = 0.25f;
+    float colorR = 0.72f;
+    float colorG = 0.72f;
+    float colorB = 0.74f;
     float colorA = 1.f;
+    int32_t displayMode = 0;
     float yaw = 0.4f;
     float pitch = 0.3f;
     bool orbitEnabled = true;
@@ -84,6 +87,8 @@ void HolmXcModelGlSetOrbit(HolmXcModelGl &gl, float yaw, float pitch, bool orbit
 void HolmXcModelGlSetLit(HolmXcModelGl &gl, bool lit, float lx, float ly, float lz, float intensity);
 
 void HolmXcModelGlSetMaterial(HolmXcModelGl &gl, float metallic, float roughness);
+
+void HolmXcModelGlSetDisplayMode(HolmXcModelGl &gl, int32_t mode);
 
 /** ADR 0021：RGBA8888 baseColor；bytes 长度须为 width*height*4。 */
 void HolmXcModelGlSetBaseColor(HolmXcModelGl &gl, const uint8_t *rgba, int32_t width, int32_t height);

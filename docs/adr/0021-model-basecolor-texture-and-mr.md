@@ -13,7 +13,7 @@ ADR 0016 最小 glTF 已四端真画，但 Present 仅单色 `u_color` + 可选 
 1. **验收**：整文件一份材质（`materials[0]`）；baseColor **贴图** + metallic/roughness **因子**；**不做** MR/normal/occlusion/emissive 贴图、不做 per-primitive 多材质。
 2. **解码**：在可选模块 `holm-gltf`。`GltfImageDecoder` 将 mime+bytes → `GltfImage` RGBA；默认用各端系统解码（仅 PNG/JPEG）；`GltfImageDecoders.setDefault` 可替换；**不**进 `HolmProviders`。
 3. **失败**：有 baseColorTexture 引用但 mime 不支持 / 解码失败 / 网格无可用 UV → **fail-loud**（`GltfParseException` / `MODEL_LOAD`），禁止静默素色冒充贴图成功。
-4. **业务覆盖**：显式 `solidColorRgba` → 整模单色、**不用贴图**；`setMetallic` / `setRoughness` 热覆盖（不重载 glTF）；`albedoOverrideUri` **本波不接线**（文档标未实现）。
+4. **业务覆盖**：显式 `solidColorRgba` → 整模单色、**不用贴图**；`setMetallic` / `setRoughness` 热覆盖（不重载 glTF）；`albedoOverrideUri` **本波不接线** → **接线与展示模式见 [ADR 0022](0022-model-display-mode-albedo-wireframe.md)**。
 5. **光照**：`lights` 空 = unlit（贴图×factor 或 solid，**忽略** MR）；lit 时最多 **8 盏累加**；BRDF **靠近 glTF metallic-roughness**（四端同一伪代码，见 guide）。
 6. **Present**：顶点 stride 含 UV；GLES 四端 + `kmp-wgpu` ModelPass 同契约；ModelPass 仍不懂 glTF/PNG。
 
@@ -33,4 +33,4 @@ ADR 0016 最小 glTF 已四端真画，但 Present 仅单色 `u_color` + 可选 
 
 ## Relates
 
-- ADR 0016 / 0017 / 0018 / 0019 / 0020
+- ADR 0016 / 0017 / 0018 / 0019 / 0020；展示模式/换皮续作 [0022](0022-model-display-mode-albedo-wireframe.md)

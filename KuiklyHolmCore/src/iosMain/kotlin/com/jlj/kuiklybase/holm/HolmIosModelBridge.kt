@@ -40,6 +40,7 @@ class HolmIosModelSnapshot(
     val yaw: Float,
     val pitch: Float,
     val orbitEnabled: Boolean,
+    val displayMode: Int,
 )
 
 object HolmIosModelBridge {
@@ -106,7 +107,7 @@ object HolmIosModelBridge {
             ?: FloatArray(16) { if (it % 5 == 0) 1f else 0f }
 
     fun colorRgba(sessionId: Long): FloatArray =
-        session(sessionId)?.colorRgba() ?: floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+        session(sessionId)?.colorRgba() ?: HolmModelContent.DEFAULT_SOLID_COLOR.copyOf(4)
 
     fun lightDirIntensity(sessionId: Long): FloatArray =
         session(sessionId)?.lightDirIntensity()
@@ -116,28 +117,34 @@ object HolmIosModelBridge {
     fun materialFactors(sessionId: Long): FloatArray =
         session(sessionId)?.materialFactors() ?: floatArrayOf(0f, 1f)
 
-    /** 当前 Packed 的 baseColor 贴图（无则 null）。 */
+    /** 当前 baseColor 贴图（跨 mode 保留；无则 null）。 */
     fun baseColorImage(sessionId: Long): com.jlj.kuiklybase.holm.gltf.GltfImage? =
         session(sessionId)?.baseColorImage()
 
     fun useTexture(sessionId: Long): Boolean =
         session(sessionId)?.useTexture() == true
 
-    /** ObjC GLES 用：[0]=width [1]=height；无贴图则 [0,0]。 */
+    fun displayMode(sessionId: Long): Int =
+        session(sessionId)?.displayModeInt() ?: 0
+
+    fun wantTexture(sessionId: Long): Boolean =
+        HolmModelPresentRules.wantTexture(
+            HolmModelPresentRules.modeFromInt(displayMode(sessionId)),
+            baseColorImage(sessionId),
+        )
+
+    fun solidColorRgba(sessionId: Long): FloatArray? =
+        session(sessionId)?.solidColorRgba()
+
+    /** ObjC GLES 用：[0]=width [1]=height；跨 mode 有图即返回（驻留灌图）。 */
     fun baseColorSize(sessionId: Long): IntArray {
-        val img = baseColorImage(sessionId)
-        return if (useTexture(sessionId) && img != null) {
-            intArrayOf(img.width, img.height)
-        } else {
-            intArrayOf(0, 0)
-        }
+        val img = baseColorImage(sessionId) ?: return intArrayOf(0, 0)
+        return intArrayOf(img.width, img.height)
     }
 
-    /** ObjC GLES 用：RGBA8888；无贴图 null。 */
-    fun baseColorRgbaBytes(sessionId: Long): ByteArray? {
-        if (!useTexture(sessionId)) return null
-        return baseColorImage(sessionId)?.rgba
-    }
+    /** ObjC GLES 用：RGBA8888；跨 mode 有图即返回。 */
+    fun baseColorRgbaBytes(sessionId: Long): ByteArray? =
+        baseColorImage(sessionId)?.rgba
 
     private fun session(sessionId: Long): Session? {
         if (sessionId == 0L) return null
@@ -152,10 +159,13 @@ object HolmIosModelBridge {
         private var _yaw: Float = 0.4f
         private var _pitch: Float = 0.3f
         private var _packed: HolmModelMeshUpload.Packed? = null
+        private var _doc: GltfDocument? = null
         private var _pendingSnapshot: HolmIosModelSnapshot? = null
         private var _lastErrorCode: String = ""
         private var _lastErrorMessage: String = ""
         private var _ready: Boolean = false
+        private var _lastAlbedoGeneration: Int = -1
+        private var _lastAlbedoImage: com.jlj.kuiklybase.holm.gltf.GltfImage? = null
 
         fun cancel() {
             _gen.addAndGet(1)
@@ -174,12 +184,22 @@ object HolmIosModelBridge {
                 _lastErrorMessage = "HolmModelContent missing for contentId=$id"
                 _pendingSnapshot = null
                 _packed = null
+                _doc = null
                 _ready = false
                 return
             }
             val sameId = id == _contentId
             val nextExec = HolmExecutor.normalize(executor)
             if (sameId && nextExec == _executor && _packed != null && _content === content) {
+                val doc = _doc
+                if (doc != null) {
+                    // mode 热切 / 换皮：同 mesh 重 pack；换皮异步 decode
+                    if (content.albedoGeneration != _lastAlbedoGeneration) {
+                        reloadAlbedoAsync(content, doc)
+                    } else {
+                        applyPacked(content, doc, _lastAlbedoImage)
+                    }
+                }
                 return
             }
             if (sameId && nextExec != _executor && _packed != null) {
@@ -197,19 +217,21 @@ object HolmIosModelBridge {
             _content = content
             _executor = nextExec
             val gen = _gen.addAndGet(1)
+            // hold-last-frame：保留旧 packed 直至新包就绪（ADR 0022）
+            _lastErrorCode = ""
+            _lastErrorMessage = ""
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED.toLong(), 0u)) {
                 try {
                     val bytes = loadBytes(content)
                     val doc = GltfDocument.parse(bytes)
-                    val packed = HolmModelMeshUpload.pack(
-                        doc,
-                        content.solidColorRgba,
-                        content.metallicOverride,
-                        content.roughnessOverride,
-                    )
+                    val albedo = loadAlbedoOverride(content)
+                    val packed = HolmModelAppearance.pack(doc, content, albedo)
                     dispatch_async(dispatch_get_main_queue()) {
                         if (gen != _gen.value) return@dispatch_async
+                        _doc = doc
                         _packed = packed
+                        _lastAlbedoImage = albedo
+                        _lastAlbedoGeneration = content.albedoGeneration
                         _pendingSnapshot = snapshotFromPacked(packed)
                         _ready = true
                         _lastErrorCode = ""
@@ -224,7 +246,11 @@ object HolmIosModelBridge {
                         if (gen != _gen.value) return@dispatch_async
                         _lastErrorCode = "MODEL_LOAD"
                         _lastErrorMessage = msg
-                        _pendingSnapshot = null
+                        // 失败保留旧帧；无旧帧才清空
+                        if (_packed == null) {
+                            _pendingSnapshot = null
+                            _ready = false
+                        }
                     }
                 }
             }
@@ -235,10 +261,51 @@ object HolmIosModelBridge {
             _contentId = ""
             _content = null
             _packed = null
+            _doc = null
             _pendingSnapshot = null
             _ready = false
             _lastErrorCode = ""
             _lastErrorMessage = ""
+            _lastAlbedoGeneration = -1
+            _lastAlbedoImage = null
+        }
+
+        private fun applyPacked(
+            content: HolmModelContent,
+            doc: GltfDocument,
+            albedo: com.jlj.kuiklybase.holm.gltf.GltfImage?,
+        ) {
+            val packed = HolmModelAppearance.pack(doc, content, albedo)
+            _packed = packed
+            _pendingSnapshot = snapshotFromPacked(packed)
+        }
+
+        private fun reloadAlbedoAsync(content: HolmModelContent, doc: GltfDocument) {
+            val gen = _gen.value
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED.toLong(), 0u)) {
+                try {
+                    val albedo = loadAlbedoOverride(content)
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (gen != _gen.value) return@dispatch_async
+                        if (_doc !== doc) return@dispatch_async
+                        _lastAlbedoImage = albedo
+                        _lastAlbedoGeneration = content.albedoGeneration
+                        applyPacked(content, doc, albedo)
+                        _lastErrorCode = ""
+                        _lastErrorMessage = ""
+                    }
+                } catch (t: Throwable) {
+                    val msg = when (t) {
+                        is GltfParseException -> t.message ?: "albedo failed"
+                        else -> t.message ?: t::class.simpleName ?: "albedo failed"
+                    }
+                    dispatch_async(dispatch_get_main_queue()) {
+                        if (gen != _gen.value) return@dispatch_async
+                        _lastErrorCode = "MODEL_LOAD"
+                        _lastErrorMessage = msg
+                    }
+                }
+            }
         }
 
         fun setExecutor(executor: String) {
@@ -301,9 +368,12 @@ object HolmIosModelBridge {
         }
 
         fun colorRgba(): FloatArray {
-            val packed = _packed ?: return floatArrayOf(0.85f, 0.55f, 0.25f, 1f)
+            val packed = _packed ?: return HolmModelContent.DEFAULT_SOLID_COLOR.copyOf(4)
             return packed.color.copyOf(4)
         }
+
+        fun displayModeInt(): Int =
+            HolmModelAppearance.modeInt(_content?.displayMode ?: HolmModelDisplayMode.TEXTURED)
 
         fun lightDirIntensity(): FloatArray {
             val lights = _content?.lights.orEmpty()
@@ -331,9 +401,11 @@ object HolmIosModelBridge {
         }
 
         fun baseColorImage(): com.jlj.kuiklybase.holm.gltf.GltfImage? =
-            _packed?.baseColorImage
+            _packed?.baseColorImage ?: _lastAlbedoImage ?: _doc?.baseColorImage
 
         fun useTexture(): Boolean = _packed?.useTexture == true
+
+        fun solidColorRgba(): FloatArray? = _content?.solidColorRgba
 
         private fun snapshotFromPacked(packed: HolmModelMeshUpload.Packed): HolmIosModelSnapshot {
             val metallic = _content?.metallicOverride ?: packed.metallic
@@ -354,6 +426,9 @@ object HolmIosModelBridge {
                 yaw = _yaw,
                 pitch = _pitch,
                 orbitEnabled = _content?.orbitEnabled ?: true,
+                displayMode = HolmModelAppearance.modeInt(
+                    _content?.displayMode ?: HolmModelDisplayMode.TEXTURED,
+                ),
             )
         }
 
@@ -377,6 +452,19 @@ object HolmIosModelBridge {
                 throw GltfParseException("iOS fileUri not supported yet: $uri")
             }
             throw GltfParseException("HolmModelContent has no bytes/asset/fileUri")
+        }
+
+        @OptIn(BetaInteropApi::class)
+        private fun loadAlbedoOverride(content: HolmModelContent): com.jlj.kuiklybase.holm.gltf.GltfImage? {
+            content.albedoOverrideBytes?.let { return HolmModelAppearance.decodeAlbedoBytes(it) }
+            val uri = content.albedoOverrideUri ?: return null
+            if (uri.isBlank()) return null
+            val bytes = try {
+                readBundleAsset(uri)
+            } catch (_: Exception) {
+                throw GltfParseException("albedo bundle missing: $uri")
+            }
+            return HolmModelAppearance.decodeAlbedoBytes(bytes)
         }
 
         @OptIn(BetaInteropApi::class)

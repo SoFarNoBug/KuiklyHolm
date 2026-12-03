@@ -1,5 +1,7 @@
 ﻿# 06 · 总路线图（Kuikly 业务优先）
 
+> **历史底座/特效通面路线**。Model 商品展示 + 互动见 [`08-model-showcase-roadmap.md`](./08-model-showcase-roadmap.md)。
+
 ## 1. 顺序
 
 ```text

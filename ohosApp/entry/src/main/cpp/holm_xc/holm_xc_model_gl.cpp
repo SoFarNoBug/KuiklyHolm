@@ -59,14 +59,17 @@ GLuint LinkProgram()
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_nrm;
 layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec3 a_bary;
 uniform mat4 u_mvp;
 out vec3 v_nrm;
 out vec3 v_pos;
 out vec2 v_uv;
+out vec3 v_bary;
 void main() {
   v_nrm = a_nrm;
   v_pos = a_pos;
   v_uv = a_uv;
+  v_bary = a_bary;
   gl_Position = u_mvp * vec4(a_pos, 1.0);
 }
 )";
@@ -75,10 +78,12 @@ precision mediump float;
 in vec3 v_nrm;
 in vec3 v_pos;
 in vec2 v_uv;
+in vec3 v_bary;
 uniform vec4 u_color;
 uniform vec3 u_lightDir;
 uniform int u_lit;
 uniform int u_useTex;
+uniform int u_mode;
 uniform float u_lightIntensity;
 uniform float u_metallic;
 uniform float u_roughness;
@@ -101,6 +106,12 @@ float geometrySchlickGGX(float NdotV, float roughness) {
   return NdotV / (NdotV * (1.0 - k) + k);
 }
 void main() {
+  if (u_mode == 2) {
+    float e = min(min(v_bary.x, v_bary.y), v_bary.z);
+    if (e > 0.02) discard;
+    fragColor = u_color;
+    return;
+  }
   vec4 base = u_color;
   if (u_useTex == 1) {
     base = texture(u_baseMap, v_uv) * u_color;
@@ -261,10 +272,12 @@ bool EnsureProgram(HolmXcModelGl &gl)
     gl.uRoughness = glGetUniformLocation(gl.program, "u_roughness");
     gl.uEyePos = glGetUniformLocation(gl.program, "u_eyePos");
     gl.uUseTex = glGetUniformLocation(gl.program, "u_useTex");
+    gl.uMode = glGetUniformLocation(gl.program, "u_mode");
     gl.uBaseMap = glGetUniformLocation(gl.program, "u_baseMap");
     gl.aPos = 0;
     gl.aNrm = 1;
     gl.aUv = 2;
+    gl.aBary = 3;
     return true;
 }
 
@@ -517,6 +530,18 @@ void HolmXcModelGlSetMaterial(HolmXcModelGl &gl, float metallic, float roughness
     gl.roughness = roughness;
 }
 
+void HolmXcModelGlSetDisplayMode(HolmXcModelGl &gl, int32_t mode)
+{
+    if (mode < 0) {
+        mode = 0;
+    }
+    if (mode > 2) {
+        mode = 2;
+    }
+    gl.displayMode = mode;
+}
+
+
 void HolmXcModelGlClearBaseColor(HolmXcModelGl &gl)
 {
     if (!gl.ready || !MakeCurrent(gl)) {
@@ -567,14 +592,21 @@ void HolmXcModelGlDrawFrame(HolmXcModelGl &gl, float aspect)
     BuildMvp(gl, aspect, mvp);
     glUseProgram(gl.program);
     glUniformMatrix4fv(gl.uMvp, 1, GL_FALSE, mvp);
-    glUniform4f(gl.uColor, gl.colorR, gl.colorG, gl.colorB, gl.colorA);
+    const bool wire = (gl.displayMode == 2);
+    const float cr = wire ? 0.75f : gl.colorR;
+    const float cg = wire ? 0.75f : gl.colorG;
+    const float cb = wire ? 0.78f : gl.colorB;
+    const float ca = wire ? 1.f : gl.colorA;
+    glUniform4f(gl.uColor, cr, cg, cb, ca);
     glUniform3f(gl.uLightDir, gl.lightX, gl.lightY, gl.lightZ);
-    glUniform1i(gl.uLit, gl.lit ? 1 : 0);
+    glUniform1i(gl.uMode, gl.displayMode);
+    glUniform1i(gl.uLit, (wire || !gl.lit) ? 0 : 1);
     glUniform1f(gl.uLightIntensity, gl.lightIntensity);
     glUniform1f(gl.uMetallic, gl.metallic);
     glUniform1f(gl.uRoughness, gl.roughness);
-    glUniform1i(gl.uUseTex, (gl.useTex && gl.texId != 0) ? 1 : 0);
-    if (gl.useTex && gl.texId != 0) {
+    const bool useTex = (!wire && gl.displayMode == 0 && gl.useTex && gl.texId != 0);
+    glUniform1i(gl.uUseTex, useTex ? 1 : 0);
+    if (useTex) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, gl.texId);
         glUniform1i(gl.uBaseMap, 0);
@@ -586,7 +618,7 @@ void HolmXcModelGlDrawFrame(HolmXcModelGl &gl, float aspect)
     float eyeZ = gl.centerZ + eyeDist * cy * std::cos(gl.yaw);
     glUniform3f(gl.uEyePos, eyeX, eyeY, eyeZ);
 
-    const GLsizei stride = static_cast<GLsizei>(8 * sizeof(float));
+    const GLsizei stride = static_cast<GLsizei>(11 * sizeof(float));
     glBindBuffer(GL_ARRAY_BUFFER, gl.vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.ibo);
     glEnableVertexAttribArray(static_cast<GLuint>(gl.aPos));
@@ -598,10 +630,14 @@ void HolmXcModelGlDrawFrame(HolmXcModelGl &gl, float aspect)
     glEnableVertexAttribArray(static_cast<GLuint>(gl.aUv));
     glVertexAttribPointer(static_cast<GLuint>(gl.aUv), 2, GL_FLOAT, GL_FALSE, stride,
                           reinterpret_cast<const void *>(6 * sizeof(float)));
+    glEnableVertexAttribArray(static_cast<GLuint>(gl.aBary));
+    glVertexAttribPointer(static_cast<GLuint>(gl.aBary), 3, GL_FLOAT, GL_FALSE, stride,
+                          reinterpret_cast<const void *>(8 * sizeof(float)));
     glDrawElements(GL_TRIANGLES, gl.indexCount, GL_UNSIGNED_INT, nullptr);
     glDisableVertexAttribArray(static_cast<GLuint>(gl.aPos));
     glDisableVertexAttribArray(static_cast<GLuint>(gl.aNrm));
     glDisableVertexAttribArray(static_cast<GLuint>(gl.aUv));
+    glDisableVertexAttribArray(static_cast<GLuint>(gl.aBary));
     eglSwapBuffers(gl.display, gl.surface);
 }
 
