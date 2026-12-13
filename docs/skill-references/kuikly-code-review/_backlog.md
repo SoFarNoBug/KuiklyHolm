@@ -8,6 +8,9 @@
 
 ## 候选
 
+- [ ] Kotlin `external` / JNI 符号签名一变，必须同单重编并提交对应 `.so`/wasm/xcframework；禁止新脸配旧产物｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P0-crash）
+- [ ] FFI 缓冲不得标成 `&'static`；`from_raw_parts` 生命周期须等于调用方指针｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P2-unsafe-lifetime）
+- [ ] skip/raw 等可选解码路径禁止 `unwrap_or_default` 把 `Result` 变成空成功｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P1-unlisted）
 - [ ] （r2）Model Present dirty 再 setBaseColor*：Android/H5 已落地｜2026-12-02｜自评：已达标（holm-model-texture-mr-r2）
 - [ ] （r2）GLES 四端贴图+MR：iOS/Ohos 本波已接线；真机未勾前不作观感通过｜2026-12-02｜自评：已达标·代码（holm-model-texture-mr-r2；device-verify 仍开）
 - [ ] iOS GLES 灌 baseColor 避免主线程对 KotlinByteArray 逐字节 getIndex；宜 bulk copy｜2026-12-02｜自评：未达标（holm-model-texture-mr-r2 P2）
