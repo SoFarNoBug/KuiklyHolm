@@ -8,6 +8,8 @@
 
 ## 候选
 
+- [x] WebGPU `copyTextureToBuffer`：公开细 API 默认 `bytesPerRow` 须满足 256 对齐（或创建失败），禁止 `width*bytesPerPixel` 静默当默认｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.3-p2-r2）
+- [x] P 里程碑交付后模块 README / sample README 须同单改「有」并挂 Sample，禁止长期停在「P2+ / 见 Roadmap」｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.3-p2-r2）
 - [ ] Kotlin `external` / JNI 符号签名一变，必须同单重编并提交对应 `.so`/wasm/xcframework；禁止新脸配旧产物｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P0-crash）
 - [ ] FFI 缓冲不得标成 `&'static`；`from_raw_parts` 生命周期须等于调用方指针｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P2-unsafe-lifetime）
 - [ ] skip/raw 等可选解码路径禁止 `unwrap_or_default` 把 `Result` 变成空成功｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P1-unlisted）
