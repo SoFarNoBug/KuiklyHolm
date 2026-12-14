@@ -8,9 +8,13 @@
 
 ## 候选
 
+- [x] ops / C / wasm ABI 一变：须同单入库匹配的 `.so` **与** `kmp_wgpu_native.js`+`.wasm`，或 CHANGELOG 显式列出「本提交含哪些产物、缺哪些」｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.4；P3 曾漏）
+- [x] P 里程碑同单须挂 `sample/README` 冒烟节｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.4；P3 曾漏）
+- [ ] ops / C / wasm ABI 一变：须同单入库匹配的 `.so` **与** `kmp_wgpu_native.js`+`.wasm`，或 CHANGELOG 显式列出「本提交含哪些产物、缺哪些」｜2026-12-14｜自评：未达标（kmp-wgpu-primitives-0.3-p3 P1-plan-soft-drift）← 见上 0.4 已达标行
+- [ ] P 里程碑同单须挂 `sample/README` 冒烟节（P3 再次漏 TextureSampleSample）｜2026-12-14｜自评：未达标（kmp-wgpu-primitives-0.3-p3 P1-doc-drift）← 见上 0.4 已达标行
 - [x] WebGPU `copyTextureToBuffer`：公开细 API 默认 `bytesPerRow` 须满足 256 对齐（或创建失败），禁止 `width*bytesPerPixel` 静默当默认｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.3-p2-r2）
-- [x] P 里程碑交付后模块 README / sample README 须同单改「有」并挂 Sample，禁止长期停在「P2+ / 见 Roadmap」｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.3-p2-r2）
-- [ ] Kotlin `external` / JNI 符号签名一变，必须同单重编并提交对应 `.so`/wasm/xcframework；禁止新脸配旧产物｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P0-crash）
+- [x] P 里程碑交付后模块 README / sample README 须同单改「有」并挂 Sample，禁止长期停在「P2+ / 见 Roadmap」｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.3-p2-r2）← P3 复发见上新候选
+- [ ] Kotlin `external` / JNI 符号签名一变，必须同单重编并提交对应 `.so`/wasm/xcframework；禁止新脸配旧产物｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P0-crash；kmp-wgpu-primitives-0.3-p3 wasm 同型）
 - [ ] FFI 缓冲不得标成 `&'static`；`from_raw_parts` 生命周期须等于调用方指针｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P2-unsafe-lifetime）
 - [ ] skip/raw 等可选解码路径禁止 `unwrap_or_default` 把 `Result` 变成空成功｜2026-12-14｜自评：未达标（kmp-draco-decoder-parity-0.3 P1-unlisted）
 - [ ] （r2）Model Present dirty 再 setBaseColor*：Android/H5 已落地｜2026-12-02｜自评：已达标（holm-model-texture-mr-r2）
