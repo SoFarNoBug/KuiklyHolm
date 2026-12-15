@@ -8,6 +8,7 @@
 
 ## 候选
 
+- [x] Present Session `drive_mode` 互斥若宣称「可切换」，须有 stop/reset→Idle（或文档收窄为「同 Session 单向，切换须 recreate」）｜2026-12-15｜自评：已达标（kmp-wgpu-primitives-0.5 补丁）
 - [x] ops / C / wasm ABI 一变：须同单入库匹配的 `.so` **与** `kmp_wgpu_native.js`+`.wasm`，或 CHANGELOG 显式列出「本提交含哪些产物、缺哪些」｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.4；P3 曾漏）
 - [x] P 里程碑同单须挂 `sample/README` 冒烟节｜2026-12-14｜自评：已达标（kmp-wgpu-primitives-0.4；P3 曾漏）
 - [ ] ops / C / wasm ABI 一变：须同单入库匹配的 `.so` **与** `kmp_wgpu_native.js`+`.wasm`，或 CHANGELOG 显式列出「本提交含哪些产物、缺哪些」｜2026-12-14｜自评：未达标（kmp-wgpu-primitives-0.3-p3 P1-plan-soft-drift）← 见上 0.4 已达标行
